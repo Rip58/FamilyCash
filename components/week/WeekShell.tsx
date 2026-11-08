@@ -12,6 +12,7 @@ import { type DateStr, addDays, formatDayMonth, formatWeekRange, isoWeekNumber, 
 import { remainingMonthWeeks, weekHref } from "@/lib/week";
 import dynamic from "next/dynamic";
 import { PeopleGrid } from "./PeopleGrid";
+import { WeekPicker } from "./WeekPicker";
 import type { PeopleGridData, WeekViewMode } from "./types";
 
 // Solo se descarga al abrir "Ordenar" (lleva la librería de arrastrar).
@@ -49,6 +50,8 @@ export function WeekShell({
     message: null,
   });
   const [pending, startTransition] = useTransition();
+  // Selector de semanas (se abre al tocar el título).
+  const [picking, setPicking] = useState(false);
   // Vista Personas sin departamentos (orden del Excel): se recuerda en este móvil.
   const [flat, setFlat] = useState(false);
   const [sorting, setSorting] = useState<{ open: boolean; n: number }>({ open: false, n: 0 });
@@ -147,14 +150,26 @@ export function WeekShell({
     "flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[26px] leading-none text-accent active:bg-surface-2";
 
   return (
+    <>
     <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} className="min-h-[60dvh] pt-2">
       <header className="flex items-center justify-between gap-1">
         <Link href={prevHref} aria-label="Semana anterior" className={navBtn}>
           ‹
         </Link>
         <div className="flex min-w-0 flex-1 flex-col items-center">
-          <h1 className="truncate text-center text-[17px] font-semibold tracking-tight" aria-live="polite">
-            Semana {isoWeekNumber(weekStart)} <span className="text-muted">·</span> {formatWeekRange(weekStart)}
+          <h1 className="max-w-full text-[17px] font-semibold tracking-tight" aria-live="polite">
+            <button
+              type="button"
+              onClick={() => setPicking(true)}
+              aria-label={`Semana ${isoWeekNumber(weekStart)}, ${formatWeekRange(weekStart)}. Elegir otra semana`}
+              aria-haspopup="dialog"
+              className="press flex min-h-11 max-w-full items-center gap-1 rounded-full px-3 [touch-action:manipulation] active:bg-surface-2"
+            >
+              <span className="truncate">
+                Semana {isoWeekNumber(weekStart)} <span className="text-muted">·</span> {formatWeekRange(weekStart)}
+              </span>
+              <Icon name="chevron" className="h-4 w-4 shrink-0 rotate-90 text-muted" />
+            </button>
           </h1>
           {!isCurrentWeek && (
             <Link href={weekHref(null, view)} className="text-[12px] font-medium text-accent">
@@ -320,5 +335,9 @@ export function WeekShell({
         </div>
       </BottomSheet>
     </div>
+    {/* Fuera del div con el gesto de deslizar: los toques dentro de una hoja suben por el árbol de React y
+        un movimiento en diagonal al hacer scroll cambiaría de semana. */}
+    <WeekPicker open={picking} onClose={() => setPicking(false)} weekStart={weekStart} today={today} view={view} />
+    </>
   );
 }

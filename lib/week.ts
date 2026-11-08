@@ -3,7 +3,16 @@
  * plan de escritura de una celda y plan de "copiar semana anterior".
  * El "día efectivo" siempre sale de lib/schedule.ts.
  */
-import { type DateStr, addDays, diffDays as diffDaysStr, weekDays } from "./dates";
+import {
+  type DateStr,
+  MONTH_LONG,
+  addDays,
+  diffDays as diffDaysStr,
+  formatWeekRange,
+  isoWeekNumber,
+  weekDays,
+  weekStart as weekStartOf,
+} from "./dates";
 import {
   type DayEntryLite,
   type DayRoster,
@@ -206,6 +215,63 @@ export function remainingMonthWeeks(weekStart: DateStr): DateStr[] {
   const out: DateStr[] = [];
   for (let s = addDays(weekStart, 7); addDays(s, 3).slice(0, 7) === month; s = addDays(s, 7)) out.push(s);
   return out;
+}
+
+export interface WeekPickerItem {
+  /** Lunes de la semana. */
+  start: DateStr;
+  /** Número de semana ISO. */
+  number: number;
+  /** "9 nov – 15 nov". */
+  range: string;
+  /** Es la semana que se está viendo. */
+  selected: boolean;
+  /** Contiene el día de hoy. */
+  current: boolean;
+}
+
+export interface WeekPickerMonth {
+  /** "2026-11": mes del jueves de sus semanas (como la numeración ISO). */
+  key: string;
+  /** "Noviembre 2026". */
+  label: string;
+  weeks: WeekPickerItem[];
+}
+
+/** Semanas que se ofrecen antes de la primera semana relevante y después de la última (~18 meses). */
+export const WEEK_PICKER_BACK = 8;
+export const WEEK_PICKER_AHEAD = 78;
+
+/**
+ * Lista de semanas para saltar de golpe a una (en vez de ir con las flechas), agrupadas por mes: desde
+ * `WEEK_PICKER_BACK` semanas antes de la más temprana entre la que se ve y la de hoy, hasta `WEEK_PICKER_AHEAD`
+ * después de la más tardía. Cada semana cuenta en el mes de su jueves (como `remainingMonthWeeks`).
+ */
+export function weekPickerMonths(shown: DateStr, today: DateStr): WeekPickerMonth[] {
+  const shownStart = weekStartOf(shown);
+  const todayStart = weekStartOf(today);
+  const first = shownStart < todayStart ? shownStart : todayStart;
+  const last = shownStart > todayStart ? shownStart : todayStart;
+  const from = addDays(first, -7 * WEEK_PICKER_BACK);
+  const to = addDays(last, 7 * WEEK_PICKER_AHEAD);
+  const months: WeekPickerMonth[] = [];
+  for (let start = from; start <= to; start = addDays(start, 7)) {
+    const thursday = addDays(start, 3);
+    const key = thursday.slice(0, 7);
+    let month = months[months.length - 1];
+    if (!month || month.key !== key) {
+      month = { key, label: `${MONTH_LONG[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`, weeks: [] };
+      months.push(month);
+    }
+    month.weeks.push({
+      start,
+      number: isoWeekNumber(start),
+      range: formatWeekRange(start),
+      selected: start === shownStart,
+      current: start === todayStart,
+    });
+  }
+  return months;
 }
 
 /**

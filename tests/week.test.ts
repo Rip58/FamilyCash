@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DayEntryLite, EmployeeLite, StatusTypeLite } from "@/lib/schedule";
 import {
-  compactNames, formatHoursShort, planCopyWeek, planSetCell, shortNames, statusAbbr, weekHref, weekSummary,
+  WEEK_PICKER_AHEAD, WEEK_PICKER_BACK, compactNames, formatHoursShort, planCopyWeek, planSetCell, shortNames, statusAbbr,
+  weekHref, weekPickerMonths, weekSummary,
 } from "@/lib/week";
 
 const st = (code: string, isWorking: boolean, sortOrder: number): StatusTypeLite => ({
@@ -169,5 +170,50 @@ describe("resolver falta", () => {
     expect(isAbsence("WORK", "ABSENT")).toBe(true);
     expect(isAbsence("WORK", "SICK")).toBe(false);
     expect(isAbsence("OFF", null)).toBe(false);
+  });
+});
+
+describe("selector de semanas", () => {
+  const months = weekPickerMonths("2026-11-11", "2026-11-08"); // miércoles de la semana del 9 nov; hoy domingo 8 nov
+  const weeks = months.flatMap((m) => m.weeks);
+
+  it("todas son lunes consecutivos y sin repetir", () => {
+    for (let i = 1; i < weeks.length; i++) {
+      expect(weeks[i]!.start > weeks[i - 1]!.start).toBe(true);
+    }
+    expect(weeks.every((w) => new Date(`${w.start}T00:00:00Z`).getUTCDay() === 1)).toBe(true);
+    expect(new Set(weeks.map((w) => w.start)).size).toBe(weeks.length);
+  });
+  it("va de unas semanas antes de la más temprana a muchas después de la más tardía", () => {
+    // hoy (8 nov) cae en la semana del 2 nov; se ve la del 9 nov
+    expect(weeks[0]!.start).toBe("2026-09-07"); // 2 nov − 8 semanas
+    expect(weeks[weeks.length - 1]!.start).toBe("2028-05-08"); // 9 nov 2026 + 78 semanas
+    expect(weeks).toHaveLength(WEEK_PICKER_BACK + 1 + 1 + WEEK_PICKER_AHEAD);
+  });
+  it("marca la semana que se ve y la de hoy", () => {
+    expect(weeks.filter((w) => w.selected).map((w) => w.start)).toEqual(["2026-11-09"]);
+    expect(weeks.filter((w) => w.current).map((w) => w.start)).toEqual(["2026-11-02"]);
+  });
+  it("cada semana cuenta en el mes de su jueves", () => {
+    // 26 oct – 1 nov (jueves 29 oct) es de octubre; 30 nov – 6 dic (jueves 3 dic) es de diciembre
+    const oct = months.find((m) => m.key === "2026-10")!;
+    const nov = months.find((m) => m.key === "2026-11")!;
+    expect(oct.weeks.map((w) => w.start)).toContain("2026-10-26");
+    expect(nov.weeks.map((w) => w.start)).not.toContain("2026-10-26");
+    expect(nov.weeks.map((w) => w.start)).not.toContain("2026-11-30");
+    expect(nov.label).toBe("Noviembre 2026");
+    expect(nov.weeks[0]).toMatchObject({ start: "2026-11-02", number: 45, range: "2 nov – 8 nov" });
+  });
+  it("si se ve una semana lejana, también se ofrecen las de después y las de hoy", () => {
+    const far = weekPickerMonths("2027-06-14", "2026-11-08").flatMap((m) => m.weeks);
+    expect(far[0]!.start).toBe("2026-09-07");
+    expect(far.some((w) => w.current)).toBe(true);
+    expect(far.find((w) => w.selected)!.start).toBe("2027-06-14");
+    expect(far[far.length - 1]!.start).toBe("2028-12-11"); // 14 jun 2027 + 78 semanas
+  });
+  it("si se ve una semana pasada, empieza antes de ella", () => {
+    const past = weekPickerMonths("2026-01-07", "2026-11-08").flatMap((m) => m.weeks);
+    expect(past[0]!.start).toBe("2025-11-10"); // 5 ene 2026 − 8 semanas
+    expect(past.some((w) => w.current)).toBe(true);
   });
 });
