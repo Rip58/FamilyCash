@@ -52,6 +52,7 @@ export const BACKUP_TABLES = [
   "vacationPeriod",
   "vacationSubmission",
   "vacationMessage",
+  "vacationExtraDays",
 ] as const;
 
 export type BackupTable = (typeof BACKUP_TABLES)[number];
@@ -96,6 +97,7 @@ export async function exportBackup(db: PrismaClient): Promise<BackupFile> {
     vacationPeriod: () => db.vacationPeriod.findMany(),
     vacationSubmission: () => db.vacationSubmission.findMany(),
     vacationMessage: () => db.vacationMessage.findMany(),
+    vacationExtraDays: () => db.vacationExtraDays.findMany(),
     absence: () => db.absence.findMany(),
   };
   const tables = {} as Record<BackupTable, Row[]>;
@@ -169,6 +171,7 @@ export async function restoreBackup(db: PrismaClient, backup: BackupFile): Promi
     vacationPeriod: (tx) => tx.vacationPeriod.createMany({ data: t.vacationPeriod as any }),
     vacationSubmission: (tx) => tx.vacationSubmission.createMany({ data: t.vacationSubmission as any }),
     vacationMessage: (tx) => tx.vacationMessage.createMany({ data: t.vacationMessage as any }),
+    vacationExtraDays: (tx) => tx.vacationExtraDays.createMany({ data: t.vacationExtraDays as any }),
     absence: (tx) => tx.absence.createMany({ data: (t.absence ?? []) as any }),
   };
   /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -201,6 +204,7 @@ export async function restoreBackup(db: PrismaClient, backup: BackupFile): Promi
     vacationPeriod: (tx) => tx.vacationPeriod.deleteMany(),
     vacationSubmission: (tx) => tx.vacationSubmission.deleteMany(),
     vacationMessage: (tx) => tx.vacationMessage.deleteMany(),
+    vacationExtraDays: (tx) => tx.vacationExtraDays.deleteMany(),
     absence: (tx) => tx.absence.deleteMany(),
   };
   return db.$transaction(

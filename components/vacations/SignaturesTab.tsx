@@ -34,7 +34,7 @@ export async function sharePdf(pdf: Blob, name: string) {
 }
 
 /** PDF de vacaciones firmadas: de todos (con resumen) o de una persona. */
-export async function makeVacationPdf(year: number, workDays: number, employeeId?: string): Promise<boolean> {
+export async function makeVacationPdf(year: number, employeeId?: string): Promise<boolean> {
   const r = await getSignedSheets({ year, employeeId: employeeId ?? null });
   if (!r.ok) {
     notify(r.error, "error");
@@ -43,7 +43,6 @@ export async function makeVacationPdf(year: number, workDays: number, employeeId
   const rows = r.rows;
   const { pdf } = await renderVacationPdf(rows, {
     year,
-    workDays,
     generated: formatStamp(new Date()),
     title: `Vacaciones ${year}`,
   });
@@ -53,7 +52,7 @@ export async function makeVacationPdf(year: number, workDays: number, employeeId
 }
 
 /** Pestaña «Firmas»: quién ha firmado, a quién le falta y el PDF con todas las hojas. */
-export function SignaturesTab({ year, workDays, onPerson }: { year: number; workDays: number; onPerson: (id: string, name: string) => void }) {
+export function SignaturesTab({ year, onPerson }: { year: number; onPerson: (id: string, name: string) => void }) {
   const [rows, setRows] = useState<SignedSheetRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -81,7 +80,7 @@ export function SignaturesTab({ year, workDays, onPerson }: { year: number; work
           onClick={async () => {
             setBusy(true);
             try {
-              await makeVacationPdf(year, workDays);
+              await makeVacationPdf(year);
             } catch {
               notify("No se pudo crear el PDF", "error");
             } finally {
@@ -105,7 +104,7 @@ export function SignaturesTab({ year, workDays, onPerson }: { year: number; work
               <span className="min-w-0">
                 <span className="block truncate text-[16px] font-medium">{r.name}</span>
                 <span className="block truncate text-[13px] text-muted">
-                  {r.ranges.length ? `${r.ranges.map(rangeLabel).join(", ")} · ${countedDays(r.ranges)}/${workDays}` : "Sin vacaciones"}
+                  {r.ranges.length ? `${r.ranges.map(rangeLabel).join(", ")} · ${countedDays(r.ranges)}/${r.workDays}` : "Sin vacaciones"}
                   {r.signedAt && ` · firmado ${r.signedAt}`}
                 </span>
               </span>

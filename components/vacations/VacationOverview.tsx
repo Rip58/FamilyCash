@@ -52,7 +52,6 @@ export function VacationOverview({
   ruleRange,
   sent,
   total,
-  workDays,
   conflicts,
   conflictPeriodIds,
   unread,
@@ -70,7 +69,6 @@ export function VacationOverview({
   ruleRange: WeekRuleRange | null;
   sent: number;
   total: number;
-  workDays: number;
   conflicts: (VacationConflict & { names: string[] })[];
   conflictPeriodIds: string[];
   unread: Record<string, number>;
@@ -189,7 +187,7 @@ export function VacationOverview({
           </p>
         </>
       ) : tab === "firmas" ? (
-        <SignaturesTab year={year} workDays={workDays} onPerson={(id, name) => setPerson({ id, name, open: true })} />
+        <SignaturesTab year={year} onPerson={(id, name) => setPerson({ id, name, open: true })} />
       ) : (
         <Conflicts
           year={year}
@@ -204,7 +202,6 @@ export function VacationOverview({
       <PersonSheet
         person={person}
         year={year}
-        workDays={workDays}
         conflictPeriodIds={conflictPeriodIds}
         onClose={() => setPerson((p) => (p ? { ...p, open: false } : p))}
       />
@@ -546,13 +543,11 @@ const STATUS_STYLE: Record<string, string> = {
 function PersonSheet({
   person,
   year,
-  workDays,
   conflictPeriodIds,
   onClose,
 }: {
   person: { id: string; name: string; open: boolean } | null;
   year: number;
-  workDays: number;
   conflictPeriodIds: string[];
   onClose: () => void;
 }) {
@@ -627,7 +622,7 @@ function PersonSheet({
       ) : (
         <div className="flex flex-col gap-3">
           <p className="text-[15px]">
-            <b className="text-[22px] tabular-nums">{countedDays(periods)}</b> de {workDays} días laborables
+            <b className="text-[22px] tabular-nums">{countedDays(periods)}</b> de {d.data?.workDays ?? 0} días laborables
           </p>
           {periods.length === 0 ? (
             <p className="rounded-card bg-surface-2 px-4 py-3 text-[15px] text-muted">Todavía no ha enviado nada.</p>

@@ -1,7 +1,7 @@
 /** Vacaciones: lecturas (solo servidor). */
 import "server-only";
 import { db } from "./db";
-import { fromDbDate } from "./dates";
+import { fromDbDate, type DateStr } from "./dates";
 import { VACATION_YEAR, type VacationCampaignView, type VacationWeekView, parseDepartmentMax, pickPin } from "./vacations";
 
 export async function getVacationCampaign(year: number = VACATION_YEAR): Promise<VacationCampaignView | null> {
@@ -55,4 +55,37 @@ export async function ensureVacationPins(employeeIds: string[]): Promise<Map<str
     }
   }
   return new Map(employeeIds.flatMap((id) => (byEmployee.has(id) ? [[id, byEmployee.get(id)!] as const] : [])));
+}
+
+export interface VacationExtraDaysEntry {
+  id: string;
+  days: number;
+  date: DateStr;
+  createdAt: Date;
+}
+
+/** Historial de días extra que dijo RRHH para esa persona y año (más reciente primero). */
+export async function getVacationExtraHistory(employeeId: string, year: number): Promise<VacationExtraDaysEntry[]> {
+  const rows = await db.vacationExtraDays.findMany({
+    where: { employeeId, year },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+  });
+  return rows.map((r) => ({ id: r.id, days: r.days, date: fromDbDate(r.date), createdAt: r.createdAt }));
+}
+
+/** Último valor de días extra de cada empleado para ese año (0 si no tiene ninguno), sin N consultas. */
+export async function getVacationExtraDaysMap(employeeIds: string[], year: number): Promise<Map<string, number>> {
+  const map = new Map<string, number>(employeeIds.map((id) => [id, 0]));
+  if (employeeIds.length === 0) return map;
+  const rows = await db.vacationExtraDays.findMany({
+    where: { employeeId: { in: employeeIds }, year },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+  });
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (seen.has(r.employeeId)) continue;
+    seen.add(r.employeeId);
+    map.set(r.employeeId, r.days);
+  }
+  return map;
 }

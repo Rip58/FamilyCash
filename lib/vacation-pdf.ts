@@ -20,6 +20,8 @@ export interface SignedSheet {
   pending: boolean;
   /** Estado para el resumen: «Firmada», «Falta firmar», «En revisión», «Sin enviar». */
   state: string;
+  /** Días laborables de esta persona (22 + lo que diga RRHH). */
+  workDays: number;
 }
 
 /** A4 a 150 ppp. */
@@ -77,7 +79,7 @@ const STATE_COLOR: Record<string, [string, string]> = {
 };
 
 /** Resumen: una fila por persona con sus fechas, lo que gasta y si ha firmado. */
-function summaryPage(sheets: SignedSheet[], year: number, workDays: number) {
+function summaryPage(sheets: SignedSheet[], year: number) {
   const { canvas, ctx } = page();
   header(ctx, year, "Turno de noche · resumen de vacaciones firmadas");
   const signed = sheets.filter((s) => s.state === "Firmada").length;
@@ -110,7 +112,7 @@ function summaryPage(sheets: SignedSheet[], year: number, workDays: number) {
     font(ctx, 24, 400);
     dates.forEach((d, i) => ctx.fillText(d, colDates, y + i * 32));
     const used = s.ranges.reduce((n, r) => n + vacationSpan(r).counted, 0);
-    ctx.fillText(s.ranges.length ? `${used}/${workDays}` : "—", colDays, y);
+    ctx.fillText(s.ranges.length ? `${used}/${s.workDays}` : "—", colDays, y);
     const [fg, bg] = STATE_COLOR[s.state] ?? [C.muted, "#f2f2f7"];
     font(ctx, 20, 700);
     const w = ctx.measureText(s.state).width + 24;
@@ -132,7 +134,7 @@ function fit(ctx: Ctx, text: string, max: number): string {
 }
 
 /** Hoja de una persona: fechas aprobadas, días, frase de conformidad y firma. */
-async function personPage(s: SignedSheet, year: number, workDays: number) {
+async function personPage(s: SignedSheet, year: number) {
   const { canvas, ctx } = page();
   header(ctx, year, "Turno de noche · hoja de vacaciones firmada");
   let y = M + 200;
@@ -182,7 +184,7 @@ async function personPage(s: SignedSheet, year: number, workDays: number) {
   ctx.fillRect(M + 32, ry, inner - 64, 2);
   font(ctx, 30, 700);
   ctx.fillStyle = C.fg;
-  ctx.fillText(`Total: ${used} de ${workDays} días laborables`, M + 32, ry + 48);
+  ctx.fillText(`Total: ${used} de ${s.workDays} días laborables`, M + 32, ry + 48);
   y += tableH + 60;
 
   // Conformidad
@@ -256,13 +258,13 @@ async function toPage(canvas: HTMLCanvasElement): Promise<PdfImagePage> {
 /** PDF: resumen (si hay más de una persona) + una hoja por cada persona que ha firmado. */
 export async function renderVacationPdf(
   sheets: SignedSheet[],
-  opts: { year: number; workDays: number; generated: string; title: string },
+  opts: { year: number; generated: string; title: string },
 ): Promise<{ pdf: Blob; pages: HTMLCanvasElement[] }> {
   const canvases: HTMLCanvasElement[] = [];
-  if (sheets.length > 1) canvases.push(summaryPage(sheets, opts.year, opts.workDays));
+  if (sheets.length > 1) canvases.push(summaryPage(sheets, opts.year));
   // Una hoja por persona que haya firmado (en el resumen salen todos); pedida para una sola persona, la suya.
   const people = sheets.length === 1 ? sheets : sheets.filter((s) => s.signature);
-  for (const s of people) canvases.push(await personPage(s, opts.year, opts.workDays));
+  for (const s of people) canvases.push(await personPage(s, opts.year));
   canvases.forEach((c, i) => footer(c.getContext("2d")!, i + 1, canvases.length, opts.generated));
   const pages = await Promise.all(canvases.map(toPage));
   return { pdf: new Blob([buildImagePdf(pages, opts.title) as BlobPart], { type: "application/pdf" }), pages: canvases };

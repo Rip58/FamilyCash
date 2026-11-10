@@ -12,7 +12,8 @@ import { loadEmployeeHistory } from "@/lib/employee-history-queries";
 import { getEffectiveDay, hasStarted } from "@/lib/schedule";
 import { headers } from "next/headers";
 import { VacationPinCard } from "@/components/employee/VacationPinCard";
-import { ensureVacationPins, getVacationCampaign } from "@/lib/vacation-queries";
+import { VacationExtraDaysCard } from "@/components/employee/VacationExtraDaysCard";
+import { ensureVacationPins, getVacationCampaign, getVacationExtraHistory } from "@/lib/vacation-queries";
 import { VACATION_PAGE_READY, countedDays, needsSignature, parseSignedRanges, vacationInvite } from "@/lib/vacations";
 
 export const metadata = { title: "Ficha del empleado" };
@@ -73,16 +74,21 @@ export default async function Page({
   let vacationStatus: string | null = null;
   let pendingSignature = false;
   let signed: { at: string; ranges: { start: string; end: string }[]; signature: string }[] = [];
+  let extraHistory: Awaited<ReturnType<typeof getVacationExtraHistory>> = [];
+  let effectiveWorkDays = 0;
   if (campaign) {
-    const [periods, submissions] = await Promise.all([
+    const [periods, submissions, history] = await Promise.all([
       db.vacationPeriod.findMany({ where: { employeeId: id, year: campaign.year } }),
       db.vacationSubmission.findMany({ where: { employeeId: id, year: campaign.year }, orderBy: { signedAt: "desc" } }),
+      getVacationExtraHistory(id, campaign.year),
     ]);
+    extraHistory = history;
+    effectiveWorkDays = campaign.workDays + (history[0]?.days ?? 0);
     const stored = periods.map((p) => ({ start: fromDbDate(p.start), end: fromDbDate(p.end), status: p.status }));
     const live = stored.filter((p) => p.status !== "CANCEL");
     if (stored.length) {
       const waiting = stored.filter((p) => p.status === "SENT" || p.status === "REVIEW" || p.status === "CANCEL").length;
-      vacationStatus = `${countedDays(live)} de ${campaign.workDays} días · ${live.length} ${live.length === 1 ? "periodo" : "periodos"}${waiting ? ` · ${waiting} por revisar` : ""}`;
+      vacationStatus = `${countedDays(live)} de ${effectiveWorkDays} días · ${live.length} ${live.length === 1 ? "periodo" : "periodos"}${waiting ? ` · ${waiting} por revisar` : ""}`;
     }
     signed = submissions.map((x) => ({ at: formatStamp(x.signedAt), ranges: parseSignedRanges(x.periods), signature: x.signature }));
     pendingSignature = needsSignature(stored, submissions[0] ? parseSignedRanges(submissions[0].periods) : null);
@@ -118,7 +124,10 @@ export default async function Page({
         <FileTabs tab={tab} />
       </div>
 
-      {tab === "datos" && campaign && vacationPin && <VacationPinCard employeeId={id} workDays={campaign.workDays} year={campaign.year} pin={vacationPin} invite={invite} status={vacationStatus} pendingSignature={pendingSignature} signed={signed} />}
+      {tab === "datos" && campaign && vacationPin && <VacationPinCard employeeId={id} year={campaign.year} pin={vacationPin} invite={invite} status={vacationStatus} pendingSignature={pendingSignature} signed={signed} />}
+      {tab === "datos" && campaign && (
+        <VacationExtraDaysCard employeeId={id} year={campaign.year} workDays={campaign.workDays} history={extraHistory} />
+      )}
       {tab === "datos" && (
         <DataTab
           employee={{

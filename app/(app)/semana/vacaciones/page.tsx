@@ -83,7 +83,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         return needsSignature(allPeriods.filter((p) => p.employeeId === e.id), last ? parseSignedRanges(last.periods) : null);
       }).length}
       cancelRequests={allPeriods.filter((p) => p.status === "CANCEL" && activeIds.has(p.employeeId)).length}
-      workDays={campaign.workDays}
     />
   );
 }

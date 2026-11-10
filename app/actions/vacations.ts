@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { formatStamp, fromDbDate, isDateStr, toDbDate } from "@/lib/dates";
 import { authorizeVacation } from "@/lib/vacation-server";
-import { getVacationCampaign, getVacationWeeks } from "@/lib/vacation-queries";
+import { getVacationCampaign, getVacationExtraDaysMap, getVacationExtraHistory, getVacationWeeks } from "@/lib/vacation-queries";
 import {
   MAX_MESSAGE_TEXT,
   MAX_SIGNATURE_LENGTH,
@@ -104,6 +104,37 @@ export async function deleteVacationWeek(input: { date: string; to?: string | nu
   return { ok: true };
 }
 
+const extraDaysSchema = z.object({
+  employeeId: z.string().min(1).max(64),
+  year: z.number().int(),
+  days: z.number().int().min(0, "No puede ser negativo.").max(60),
+  date: dateSchema,
+});
+
+/** Guarda lo que dice RRHH de días pendientes de esa persona (total, no un delta), con fecha del cambio. */
+export async function addVacationExtraDays(input: z.input<typeof extraDaysSchema>): Promise<ActionResult> {
+  await requireOwner();
+  const p = extraDaysSchema.safeParse(input);
+  if (!p.success) return fail(p.error.issues[0]?.message ?? "Datos no válidos.");
+  const { employeeId, year, days, date } = p.data;
+  await db.vacationExtraDays.create({ data: { employeeId, year, days, date: toDbDate(date) } });
+  revalidatePath("/ajustes", "layout");
+  revalidatePath("/vacaciones");
+  revalidatePath("/semana", "layout");
+  return { ok: true };
+}
+
+export async function deleteVacationExtraDays(input: { id: string }): Promise<ActionResult> {
+  await requireOwner();
+  const p = z.object({ id: z.string().min(1).max(64) }).safeParse(input);
+  if (!p.success) return fail("Datos no válidos.");
+  await db.vacationExtraDays.delete({ where: { id: p.data.id } });
+  revalidatePath("/ajustes", "layout");
+  revalidatePath("/vacaciones");
+  revalidatePath("/semana", "layout");
+  return { ok: true };
+}
+
 // ---- Empleado (/vacaciones): enviar (sin firma) y firmar lo aprobado ---------------------------------------------
 
 const submitSchema = z.object({
@@ -133,9 +164,11 @@ export async function submitVacations(input: z.input<typeof submitSchema>): Prom
   const plan = planSubmission(stored, ranges);
   const weeks = await getVacationWeeks(year);
   const blocked = new Set(weeks.filter((w) => w.blocked).map((w) => w.weekStart));
+  const extraHistory = await getVacationExtraHistory(employee.id, year);
+  const workDays = campaign.workDays + (extraHistory[0]?.days ?? 0);
   // Días, solapes entre sí y año: todo junto. Semanas bloqueadas: solo lo nuevo (lo ya aprobado se respeta).
   const err =
-    checkVacations(ranges, { year, workDays: campaign.workDays, blocked: new Set() }) ??
+    checkVacations(ranges, { year, workDays, blocked: new Set() }) ??
     checkVacations(plan.create, { year, workDays: Number.MAX_SAFE_INTEGER, blocked });
   if (err) return fail(err);
   if (plan.create.length + plan.remove.length + plan.cancel.length + plan.restore.length === 0) return fail("No has cambiado nada.");
@@ -191,6 +224,8 @@ export type VacationPersonDetail = {
   submissions: number;
   /** Todo aprobado y aún sin firmar (o cambiado desde la última firma). */
   pendingSignature: boolean;
+  /** Días laborables de esta persona (22 + extra que dijo RRHH). */
+  workDays: number;
 };
 
 export async function getVacationPerson(input: { employeeId: string; year: number }): Promise<VacationPersonDetail | { ok: false; error: string }> {
@@ -198,11 +233,13 @@ export async function getVacationPerson(input: { employeeId: string; year: numbe
   const p = z.object({ employeeId: z.string().min(1).max(64), year: z.number().int() }).safeParse(input);
   if (!p.success) return fail("Datos no válidos.") as { ok: false; error: string };
   const { employeeId, year } = p.data;
-  const [periods, last, submissions, messages] = await Promise.all([
+  const [periods, last, submissions, messages, campaign, extraHistory] = await Promise.all([
     db.vacationPeriod.findMany({ where: { employeeId, year }, orderBy: { start: "asc" } }),
     db.vacationSubmission.findFirst({ where: { employeeId, year }, orderBy: { signedAt: "desc" } }),
     db.vacationSubmission.count({ where: { employeeId, year } }),
     db.vacationMessage.findMany({ where: { employeeId, year }, orderBy: { createdAt: "asc" } }),
+    getVacationCampaign(year),
+    getVacationExtraHistory(employeeId, year),
   ]);
   // Abrir su ficha de vacaciones = has leído lo que te escribió.
   if (messages.some((m) => !m.fromOwner && !m.seen)) {
@@ -220,6 +257,7 @@ export async function getVacationPerson(input: { employeeId: string; year: numbe
       periods.map((x) => ({ start: fromDbDate(x.start), end: fromDbDate(x.end), status: x.status })),
       last ? parseSignedRanges(last.periods) : null,
     ),
+    workDays: (campaign?.workDays ?? 0) + (extraHistory[0]?.days ?? 0),
   };
 }
 
@@ -374,6 +412,7 @@ export type SignedSheetRow = {
   signatures: number;
   pending: boolean;
   state: "Firmada" | "Falta firmar" | "En revisión" | "Sin enviar";
+  workDays: number;
 };
 
 /** Estado de firma de cada persona activa (o de una), con su última firma, para la lista y el PDF. */
@@ -382,11 +421,12 @@ export async function getSignedSheets(input: { year: number; employeeId?: string
   const p = z.object({ year: z.number().int(), employeeId: z.string().min(1).max(64).nullish() }).safeParse(input);
   if (!p.success) return { ok: false, error: "Datos no válidos." };
   const { year, employeeId } = p.data;
-  const [employees, departments, periods, submissions] = await Promise.all([
+  const [employees, departments, periods, submissions, campaign] = await Promise.all([
     getEmployees(),
     getDepartments(),
     db.vacationPeriod.findMany({ where: { year, ...(employeeId ? { employeeId } : {}) }, orderBy: { start: "asc" } }),
     db.vacationSubmission.findMany({ where: { year, ...(employeeId ? { employeeId } : {}) }, orderBy: { signedAt: "desc" } }),
+    getVacationCampaign(year),
   ]);
   const deptOrder = new Map(departments.map((d, i) => [d.id, i]));
   const deptName = new Map(departments.map((d) => [d.id, d.name]));
@@ -397,6 +437,7 @@ export async function getSignedSheets(input: { year: number; employeeId?: string
         (deptOrder.get(a.defaultDepartmentId ?? "") ?? 999) - (deptOrder.get(b.defaultDepartmentId ?? "") ?? 999) ||
         a.name.localeCompare(b.name, "es"),
     );
+  const extraMap = await getVacationExtraDaysMap(people.map((e) => e.id), year);
   const rows: SignedSheetRow[] = people.map((e) => {
     const stored = periods.filter((x) => x.employeeId === e.id).map((x) => ({ start: fromDbDate(x.start), end: fromDbDate(x.end), status: x.status }));
     const subs = submissions.filter((x) => x.employeeId === e.id);
@@ -423,6 +464,7 @@ export async function getSignedSheets(input: { year: number; employeeId?: string
       signatures: subs.length,
       pending: needs || (!!last && reviewing),
       state,
+      workDays: (campaign?.workDays ?? 0) + (extraMap.get(e.id) ?? 0),
     };
   });
   return { ok: true, rows };

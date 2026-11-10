@@ -17,7 +17,6 @@ export interface SignedVacations {
  */
 export function VacationPinCard({
   employeeId,
-  workDays,
   year,
   pin,
   invite,
@@ -26,7 +25,6 @@ export function VacationPinCard({
   signed,
 }: {
   employeeId: string;
-  workDays: number;
   year: number;
   pin: string;
   invite: string | null;
@@ -75,7 +73,7 @@ export function VacationPinCard({
           <SignedBlock s={last} />
           <button
             type="button"
-            onClick={() => makeVacationPdf(year, workDays, employeeId).catch(() => notify("No se pudo crear el PDF", "error"))}
+            onClick={() => makeVacationPdf(year, employeeId).catch(() => notify("No se pudo crear el PDF", "error"))}
             className="mt-2 min-h-11 w-full rounded-control bg-surface text-[15px] font-medium text-accent"
           >
             PDF de su hoja firmada

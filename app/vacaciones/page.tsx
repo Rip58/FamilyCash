@@ -3,7 +3,7 @@ import { VacationPlanner } from "@/components/vacations/VacationPlanner";
 import { formatStamp, fromDbDate } from "@/lib/dates";
 import { needsSignature, parseSignedRanges } from "@/lib/vacations";
 import { db } from "@/lib/db";
-import { getVacationCampaign, getVacationWeeks } from "@/lib/vacation-queries";
+import { getVacationCampaign, getVacationExtraHistory, getVacationWeeks } from "@/lib/vacation-queries";
 import { currentVacationEmployee } from "@/lib/vacation-server";
 
 export const metadata = { title: "Vacaciones" };
@@ -16,17 +16,18 @@ export default async function Page() {
   }
   if (!employee) return <VacationPinForm year={campaign.year} deadline={campaign.deadline} />;
 
-  const [weeks, periods, last, messages] = await Promise.all([
+  const [weeks, periods, last, messages, extraHistory] = await Promise.all([
     getVacationWeeks(campaign.year),
     db.vacationPeriod.findMany({ where: { employeeId: employee.id, year: campaign.year }, orderBy: { start: "asc" } }),
     db.vacationSubmission.findFirst({ where: { employeeId: employee.id, year: campaign.year }, orderBy: { signedAt: "desc" }, select: { signedAt: true, periods: true } }),
     db.vacationMessage.findMany({ where: { employeeId: employee.id, year: campaign.year }, orderBy: { createdAt: "asc" } }),
+    getVacationExtraHistory(employee.id, campaign.year),
   ]);
   return (
     <VacationPlanner
       name={employee.name}
       year={campaign.year}
-      workDays={campaign.workDays}
+      workDays={campaign.workDays + (extraHistory[0]?.days ?? 0)}
       deadline={campaign.deadline}
       // Hasta el plazo eligen; después pueden seguir pidiendo cambios (los apruebas tú) mientras esté abierta.
       editable={campaign.open}
