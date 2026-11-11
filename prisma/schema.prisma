@@ -190,7 +190,6 @@ model PlanogramPhoto {      // mismos campos que NightNotePhoto
 model PayrollSettings {     // fila única id=1: importes para la calculadora de nómina
   id                     Int     @id @default(1)
   employeeId             String?                 // "yo": empleado del que salen los datos del mes
-  cutoffDay              Int?    @default(27)    // cierre de la nómina: lo de después pasa al mes siguiente (null = mes natural)
   baseMonthlyCents       Int     @default(0)  // si no hay periodo de salario que cubra el mes
   respPlusCents          Int     @default(0)
   proratedExtraCents     Int     @default(0)

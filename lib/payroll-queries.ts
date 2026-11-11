@@ -1,10 +1,11 @@
 import "server-only";
-import { type MonthStr, addDays, fromDbDate, madridToday, addMonths, payMonthOf, payPeriodDays } from "./dates";
+import { type MonthStr, addDays, fromDbDate, madridToday, addMonths, payMonthOf, payPeriodDays, monthDays } from "./dates";
 import { db } from "./db";
 import {
   DEFAULT_PAYROLL, type MonthOverrides, type MonthStats, type NightPlusMode, type OvertimeMode, type PayrollConfig, type PayrollPeriod,
   CONTRACT_DAYS_OFF, type PayForecast, mergeStats, monthStatsFromSchedule, payForecast,
 } from "./payroll";
+import { overviewDays, type PayrollOverviewDays } from "./payroll-overview";
 import { getEmployees, getEntriesBetween, getStatusTypes } from "./queries";
 
 export async function getPayrollConfig(): Promise<PayrollConfig> {
@@ -30,6 +31,7 @@ export async function getPayrollPeriods(): Promise<PayrollPeriod[]> {
 export interface PayrollMonth {
   month: MonthStr;
   auto: MonthStats;
+  overview: PayrollOverviewDays | null;
   overrides: MonthOverrides;
   stats: MonthStats;
   grossCents: number | null;
@@ -46,13 +48,11 @@ export async function loadPayrollMonths(
   from: MonthStr,
   to: MonthStr,
   employeeId: string | null,
-  /** Día de cierre de la nómina (PayrollSettings.cutoffDay). */
-  cutoffDay: number | null = null,
 ): Promise<{ months: PayrollMonth[]; forecast: PayForecast | null }> {
   const months: MonthStr[] = [];
   for (let m = from; m <= to; m = addMonths(m, 1)) months.push(m);
-  const first = payPeriodDays(from, cutoffDay)[0]!;
-  const last = payPeriodDays(to, cutoffDay).at(-1)!;
+  const first = payPeriodDays(from)[0]!;
+  const last = monthDays(to).at(-1)!;
   const [employees, statusTypes, entries, slips] = await Promise.all([
     getEmployees(),
     getStatusTypes(),
@@ -63,15 +63,15 @@ export async function loadPayrollMonths(
   const me = employeeId ? employees.find((e) => e.id === employeeId) : undefined;
   const byMonth = new Map(slips.map((s) => [s.month, s]));
   const today = madridToday();
-  const current = payMonthOf(today, cutoffDay);
+  const current = payMonthOf(today);
   const forecast =
     me && current >= from && current <= to
-      ? payForecast(current, me, entries, statusTypes, CONTRACT_DAYS_OFF, today, cutoffDay)
+      ? payForecast(current, me, entries, statusTypes, CONTRACT_DAYS_OFF, today)
       : null;
   const list = months.map((month) => {
     const auto: MonthStats = me
-      ? monthStatsFromSchedule(month, me, entries, statusTypes, CONTRACT_DAYS_OFF, today, cutoffDay)
-      : { daysInMonth: payPeriodDays(month, cutoffDay).length, daysWorked: 0, daysOff: 0, vacationDays: 0, sickDays: 0, absentDays: 0, holidaysWorked: 0, offDaysWorked: 0, extraMinutes: 0 };
+      ? monthStatsFromSchedule(month, me, entries, statusTypes, CONTRACT_DAYS_OFF, today)
+      : { daysInMonth: payPeriodDays(month).length, daysWorked: 0, daysOff: 0, vacationDays: 0, sickDays: 0, absentDays: 0, holidaysWorked: 0, offDaysWorked: 0, extraMinutes: 0 };
     const s = byMonth.get(month);
     const overrides: MonthOverrides = s
       ? {
@@ -82,6 +82,7 @@ export async function loadPayrollMonths(
     return {
       month,
       auto,
+      overview: me ? overviewDays(month, me, entries, statusTypes, me.id, today) : null,
       overrides,
       stats: mergeStats(auto, overrides),
       grossCents: s?.grossCents ?? null,

@@ -240,26 +240,25 @@ export function monthDays(month: MonthStr): DateStr[] {
   return Array.from({ length: n }, (_, i) => addDays(first, i));
 }
 
-/** Último día del periodo de la nómina de `month`: el día de cierre, o fin de mes si el cierre no cabe (o no hay). */
-function payPeriodEnd(month: MonthStr, cutoffDay: number | null | undefined): DateStr {
-  const days = monthDays(month);
-  return cutoffDay && cutoffDay >= 1 && cutoffDay < days.length ? days[cutoffDay - 1]! : days.at(-1)!;
+/** Último día del periodo de la nómina de `month`: el último domingo del mes. */
+export function payPeriodEnd(month: MonthStr): DateStr {
+  return monthDays(month).filter((d) => weekdayIndex(d) === 6).at(-1)!;
 }
 
 /**
- * Días que cuentan en la nómina de `month` (horas extra, fiestas, ausencias): del día siguiente al cierre del mes
- * anterior al día de cierre de este mes. Con cierre el 27, la de octubre va del 28 sep al 27 oct.
+ * Días que cuentan en la nómina de `month` (horas extra, fiestas, ausencias): del día siguiente al último
+ * domingo del mes anterior al último domingo de este mes.
  */
-export function payPeriodDays(month: MonthStr, cutoffDay: number | null | undefined): DateStr[] {
-  const from = addDays(payPeriodEnd(addMonths(month, -1), cutoffDay), 1);
-  const to = payPeriodEnd(month, cutoffDay);
+export function payPeriodDays(month: MonthStr): DateStr[] {
+  const from = addDays(payPeriodEnd(addMonths(month, -1)), 1);
+  const to = payPeriodEnd(month);
   return Array.from({ length: diffDays(from, to) + 1 }, (_, i) => addDays(from, i));
 }
 
-/** Nómina en la que cuenta un día: después del cierre ya es la del mes siguiente. */
-export function payMonthOf(date: DateStr, cutoffDay: number | null | undefined): MonthStr {
+/** Nómina en la que cuenta un día: después del último domingo del mes ya es la del mes siguiente. */
+export function payMonthOf(date: DateStr): MonthStr {
   const month = monthOf(date);
-  return date > payPeriodEnd(month, cutoffDay) ? addMonths(month, 1) : month;
+  return date > payPeriodEnd(month) ? addMonths(month, 1) : month;
 }
 
 /** "Septiembre 2026". */

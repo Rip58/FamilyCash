@@ -9,13 +9,13 @@ export const dynamic = "force-dynamic";
 export default async function Page({ searchParams }: { searchParams: Promise<{ v?: string }> }) {
   const { v } = await searchParams;
   const [config, periods] = await Promise.all([getPayrollConfig(), getPayrollPeriods()]);
-  // Nómina en curso: después del día de cierre ya es la del mes siguiente.
-  const current = payMonthOf(madridToday(), config.cutoffDay);
+  // Nómina en curso: después del último domingo del mes ya es la del mes siguiente.
+  const current = payMonthOf(madridToday());
   // Desde el primer periodo de salario (inicio del contrato) hasta diciembre del año siguiente.
-  const first = periods[0] ? payMonthOf(periods[0].from, config.cutoffDay) : addMonths(current, -11);
+  const first = periods[0] ? payMonthOf(periods[0].from) : addMonths(current, -11);
   const last = `${Number(current.slice(0, 4)) + 1}-12`;
   const [{ months, forecast }, employees] = await Promise.all([
-    loadPayrollMonths(first, last, config.employeeId, config.cutoffDay),
+    loadPayrollMonths(first, last, config.employeeId),
     getEmployees(),
   ]);
   const me = config.employeeId ? employees.find((e) => e.id === config.employeeId) : undefined;
@@ -27,7 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
       config={config}
       employeeName={me?.name ?? null}
       forecast={forecast}
-      initialView={v === "calculadora" ? "calculadora" : "registro"}
+      initialView={v === "calculadora" || v === "orientacion" ? v : "registro"}
     />
   );
 }
