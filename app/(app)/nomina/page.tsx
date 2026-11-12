@@ -27,7 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
       config={config}
       employeeName={me?.name ?? null}
       forecast={forecast}
-      initialView={v === "calculadora" || v === "orientacion" ? v : "registro"}
+      initialView={v === "calculadora" ? v : "registro"}
     />
   );
 }
