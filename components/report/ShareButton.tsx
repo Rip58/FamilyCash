@@ -36,7 +36,7 @@ export interface SharePhoto {
   name: string;
 }
 
-/** Nota con fotos: en el PDF, sus fotos van en una página con la nota debajo. */
+/** Nota con fotos: en el PDF, las fotos van agrupadas con la nota encima. */
 export interface SharePhotoNote {
   who: string;
   label: string;
@@ -47,8 +47,7 @@ export interface SharePhotoNote {
 }
 
 /**
- * Compartir el informe: PDF en hojas DIN A4 (el informe y, si las notas tienen fotos, una hoja por foto con su nota
- * debajo), o la imagen (PNG, con las fotos sueltas si las hay). También como texto con emojis.
+ * Compartir el informe: PDF en hojas DIN A4 (el informe y, si hay fotos, páginas agrupadas por nota), o la imagen (PNG, con las fotos sueltas si las hay). También como texto con emojis.
  * Todo se prepara al abrir la hoja: iOS solo deja compartir justo tras el toque, sin esperas.
  */
 export function ShareButton({
@@ -74,7 +73,7 @@ export function ShareButton({
   const photos = photoNotes.flatMap((n) => n.photos);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-  const [photoFiles, setPhotoFiles] = useState<File[] | null>(photos.length === 0 ? [] : null);
+  const [photoFiles, setPhotoFiles] = useState<(File | null)[] | null>(photos.length === 0 ? [] : null);
   const [pdf, setPdf] = useState<File | null>(null);
   const [pdfFailed, setPdfFailed] = useState(false);
   /** Vista previa de las páginas del PDF (la 1.ª es el informe). */
@@ -121,14 +120,16 @@ export function ShareButton({
     let alive = true;
     Promise.all(
       photos.map(async (p) => {
-        const r = await fetch(p.url);
-        if (!r.ok) return null;
-        const blob = await r.blob();
-        return new File([blob], p.name, { type: blob.type || "image/webp" });
+        try {
+          const r = await fetch(p.url);
+          if (!r.ok) return null;
+          const blob = await r.blob();
+          return new File([blob], p.name, { type: blob.type || "image/webp" });
+        } catch { return null; }
       }),
     )
-      .then((list) => alive && setPhotoFiles(list.filter((f): f is File => !!f)))
-      .catch(() => alive && setPhotoFiles([]));
+      .then((list) => alive && setPhotoFiles(list))
+      .catch(() => alive && setPhotoFiles(photos.map(() => null)));
     return () => {
       alive = false;
     };
@@ -139,12 +140,13 @@ export function ShareButton({
   useEffect(() => {
     if (!open || pdf || pdfFailed || !photoFiles) return;
     let alive = true;
-    const byName = new Map(photoFiles.map((f) => [f.name, f]));
-    const notes = photoNotes
-      .map((n) => ({ ...n, photos: n.photos.flatMap((p) => byName.get(p.name) ?? []) }))
-      .filter((n) => n.photos.length > 0);
-    // Si había fotos pero no se han podido descargar, el informe lleva las notas enteras (no «van en las páginas siguientes»).
-    renderReportPages(notes.length > 0 || photos.length === 0 ? pdfModel : model, notes)
+    let offset = 0;
+    const notes = photoNotes.map((n) => {
+      const files = photoFiles.slice(offset, offset + n.photos.length);
+      offset += n.photos.length;
+      return { ...n, photos: files };
+    });
+    renderReportPages(pdfModel, notes)
       .then(async (pages) => {
         const blob = await pagesToPdf(pages, pdfName.replace(/\.pdf$/, ""));
         if (!alive) return;
@@ -193,7 +195,7 @@ export function ShareButton({
 
   async function shareImage() {
     if (!file || !url) return;
-    const all = [file, ...(photoFiles ?? [])];
+    const all = [file, ...(photoFiles ?? []).filter((f): f is File => f !== null)];
     const files = typeof navigator.canShare === "function" && navigator.canShare({ files: all }) ? all : [file];
     if (typeof navigator.canShare === "function" && navigator.canShare({ files })) {
       try {
@@ -309,7 +311,7 @@ export function ShareButton({
               </span>
               <span className="text-[12px] opacity-90">
                 {pageUrls.length > 0 ? `${pageUrls.length === 1 ? "1 hoja" : `${pageUrls.length} hojas`} DIN A4` : "Hojas DIN A4"}
-                {photos.length > 0 ? " · cada foto con su nota debajo" : ""}
+                {photos.length > 0 ? " · fotos agrupadas por nota" : ""}
               </span>
             </button>
             <button
@@ -322,7 +324,7 @@ export function ShareButton({
                 ? "Compartir imagen"
                 : photoFiles === null
                   ? "Preparando fotos…"
-                  : `Imagen + ${photoFiles.length === 1 ? "1 foto suelta" : `${photoFiles.length} fotos sueltas`}`}
+                  : `Imagen + ${photoFiles.filter(Boolean).length === 1 ? "1 foto suelta" : `${photoFiles.filter(Boolean).length} fotos sueltas`}`}
             </button>
             <div className="grid grid-cols-2 gap-2">
               <button

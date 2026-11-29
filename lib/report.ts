@@ -123,6 +123,7 @@ export interface OvertimeItem {
 }
 
 export interface AbsenceGroup {
+  code: string;
   statusId: string;
   label: string;
   color: string;
@@ -302,6 +303,7 @@ export function buildDayReport(input: BuildDayReportInput): DayReport {
   lateArrivals.sort((a, b) => a.arrivedAt.localeCompare(b.arrivedAt));
 
   const absences: AbsenceGroup[] = roster.absentByStatus.map((g) => ({
+    code: g.status.code,
     statusId: g.status.id,
     label: g.status.label,
     color: g.status.color,

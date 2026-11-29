@@ -23,7 +23,7 @@ export function DayReportView({ report, options }: { report: DayReport; options:
   const hasPeopleIncidents =
     (showTimes && (report.lateArrivals.length > 0 || report.leaveDeviations.length > 0)) ||
     share.off.length > 0 ||
-    share.away.length > 0 ||
+    (share.vacation.length > 0 || share.sick.length > 0) ||
     share.missing.length > 0;
   if (report.isEmpty) {
     return (
@@ -47,11 +47,8 @@ export function DayReportView({ report, options }: { report: DayReport; options:
       )}
 
       {/* Solo personas (como la imagen compartida): los departamentos sin nadie no salen. */}
-      {(showTimes || on("off") || on("away") || on("missing")) && (
+      {(showTimes || on("off") || on("away") || on("missing")) && hasPeopleIncidents && (
       <Card title="Incidencias" tone={share.missing.length > 0 ? "danger" : "default"}>
-        {!hasPeopleIncidents ? (
-          <p className="text-[15px] text-muted">Sin incidencias esta noche.</p>
-        ) : (
           <div className="space-y-4 text-[15px]">
             {showTimes && report.lateArrivals.length > 0 && (
               <div>
@@ -89,16 +86,12 @@ export function DayReportView({ report, options }: { report: DayReport; options:
                 <p>{share.off.join(", ")}</p>
               </div>
             )}
-            {share.away.length > 0 && (
-              <div>
-                <h3 className="text-[13px] font-semibold text-[#8944ab] dark:text-[#c58ae6]">Vacaciones y bajas · {share.counts.away}</h3>
-                {share.away.map((g) => (
-                  <p key={g.label}>
-                    <b>{g.label}:</b> {g.members.map((m) => (m.reason ? `${m.name} (${m.reason})` : m.name)).join(", ")}
-                  </p>
-                ))}
+            {([ [share.vacation, "Vacaciones", share.counts.vacation, "text-[#0b7a83] dark:text-[#72d5db]"], [share.sick, "Bajas", share.counts.sick, "text-[#8944ab] dark:text-[#c58ae6]"] ] as const).map(([groups, title, count, color]) => groups.length > 0 && (
+              <div key={title}>
+                <h3 className={`text-[13px] font-semibold ${color}`}>{title} · {count}</h3>
+                {groups.map((g) => <p key={g.label}>{groups.length > 1 && <b>{g.label}: </b>}{g.members.map((m) => m.reason ? `${m.name} (${m.reason})` : m.name).join(", ")}</p>)}
               </div>
-            )}
+            ))}
             {share.missing.length > 0 && (
               <div>
                 <h3 className="text-[13px] font-semibold text-danger">Faltan · {share.missing.length}</h3>
@@ -108,7 +101,6 @@ export function DayReportView({ report, options }: { report: DayReport; options:
               </div>
             )}
           </div>
-        )}
       </Card>
       )}
 

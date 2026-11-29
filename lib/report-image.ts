@@ -1,6 +1,6 @@
-// Imagen PNG del informe (canvas, solo cliente). Mismo contenido y orden que el texto: trabajan (solo nombres) → fiesta → vacaciones/bajas → faltan (en rojo) → … → tabla de pasillos.
+// Imagen PNG del informe (canvas, solo cliente). Mismo contenido y orden que el texto: trabajan por pasillos → fiesta → vacaciones → bajas → faltan (en rojo) → … → tabla de pasillos.
 import { AGREEMENT_LABEL } from "./notes";
-import { type PageBreaks, planPages } from "./pdf-pages";
+import { type PageBreaks, chooseFirstPageScale, splitAfterFirstPage } from "./pdf-pages";
 import type { ShareModel } from "./report-share";
 
 export const W = 1080;
@@ -18,6 +18,8 @@ export const C = {
   blueBg: "#e5f1ff",
   red: "#d70015",
   redBg: "#ffe5e7",
+  teal: "#0b7a83",
+  tealBg: "#dcf3f4",
   purple: "#8944ab",
   purpleBg: "#f4e8fa",
   amber: "#b25000",
@@ -86,8 +88,8 @@ export function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, 
  * Dibuja el informe. Con `draw` = false solo mide (devuelve la altura total).
  * Se llama dos veces: una para medir y otra sobre el canvas del tamaño justo.
  */
-function paint(ctx: Ctx, m: ShareModel, draw: boolean, breaks?: PageBreaks): number {
-  let y = PAD;
+function paint(ctx: Ctx, m: ShareModel, draw: boolean, breaks?: PageBreaks, noHeader = false): number {
+  let y = noHeader ? 0 : PAD;
   const inner = W - PAD * 2;
 
   const text = (s: string, x: number, size: number, weight: number, color: string, maxW = inner) => {
@@ -206,58 +208,58 @@ function paint(ctx: Ctx, m: ShareModel, draw: boolean, breaks?: PageBreaks): num
     y += bulletAt(PAD + 32, inner - 64, s, color, dot);
   };
 
-  // Cabecera
-  text("🌙 Informe de noche", PAD, 52, 800, C.fg);
-  y += 4;
-  text(`${m.title} · ${m.shift}`, PAD, 30, 500, C.muted);
-  y += 20;
-
-  // Contadores
-  const chips = (
-    [
-      ["working", `${m.counts.working} trabajan`, C.green, C.greenBg],
-      ["off", `${m.counts.off} fiesta`, C.blue, C.blueBg],
-      ["away", `${m.counts.away} vac./baja`, C.purple, C.purpleBg],
-      ["missing", `${m.counts.missing} faltan`, C.red, C.redBg],
-    ] as const
-  )
-    .filter(([k]) => !m.hidden.includes(k) && (k === "working" || m.counts[k] > 0))
-    .map(([, label, color, bg]): [string, string, string] => [label, color, bg]);
-  const gap = 16;
-  const cw = (inner - gap * Math.max(0, chips.length - 1)) / Math.max(1, chips.length);
-  chips.forEach(([label, color, bg], i) => {
-    const x = PAD + i * (cw + gap);
-    if (draw) {
-      ctx.fillStyle = bg;
-      roundRect(ctx, x, y, cw, 88, 22);
-      ctx.fill();
-      font(ctx, 28, 700);
-      ctx.fillStyle = color;
-      const tw = ctx.measureText(label).width;
-      ctx.fillText(label, x + (cw - tw) / 2, y + 56);
-    }
-  });
-  if (chips.length > 0) y += 88 + 28;
-
-  if (m.working.length > 0) {
-    card(`Trabajan (${m.counts.working})`, C.green, C.greenBg, () => {
-      text(m.working.join(", "), PAD + 28, 28, 400, C.fg, inner - 56);
-      y += 6;
-    });
-  }
-
-  if (m.off.length > 0) {
-    card(`Fiesta (${m.off.length})`, C.blue, C.blueBg, () => {
-      text(m.off.join(", "), PAD + 28, 28, 400, C.fg, inner - 56);
-      y += 6;
-    });
-  }
-
-  if (m.away.length > 0) {
-    card(`Vacaciones y bajas (${m.counts.away})`, C.purple, C.purpleBg, () => {
-      for (const g of m.away) {
-        inline(`${g.label}:`, g.members.map((p) => (p.reason ? `${p.name} (${p.reason})` : p.name)).join(", "), null);
+  if (!noHeader) {
+    text("🌙 Informe de noche", PAD, 52, 800, C.fg);
+    y += 4;
+    text(`${m.title} · ${m.shift}`, PAD, 30, 500, C.muted);
+    y += 20;
+    const chips = [
+      ["working", m.counts.working, "trabajan", C.green, C.greenBg],
+      ["off", m.counts.off, "fiesta", C.blue, C.blueBg],
+      ["away", m.counts.vacation, "vacaciones", C.teal, C.tealBg],
+      ["away", m.counts.sick, "bajas", C.purple, C.purpleBg],
+      ["missing", m.counts.missing, "faltan", C.red, C.redBg],
+    ] as const;
+    const shown = chips.filter(([k, n]) => !m.hidden.includes(k) && (k === "working" || n > 0));
+    const cw = (inner - 16 * Math.max(0, shown.length - 1)) / Math.max(1, shown.length);
+    shown.forEach(([, n, label, color, bg], i) => {
+      const x = PAD + i * (cw + 16);
+      if (draw) {
+        ctx.fillStyle = bg; roundRect(ctx, x, y, cw, 88, 22); ctx.fill();
+        ctx.fillStyle = color; font(ctx, 32, 800); ctx.fillText(String(n), x + (cw - ctx.measureText(String(n)).width) / 2, y + 37);
+        font(ctx, 20, 600); ctx.fillText(label, x + (cw - ctx.measureText(label).width) / 2, y + 67);
       }
+    });
+    if (shown.length) y += 116;
+  }
+
+  if (m.working.length) {
+    card(`Trabajan (${m.counts.working})`, C.green, C.greenBg, () => {
+      for (const g of m.working) {
+        breaks?.minor.push(y);
+        const x0 = PAD + 68, max = W - PAD - 28, lh = 38;
+        if (draw) { ctx.fillStyle = g.color; roundRect(ctx, PAD + 28, y + 6, 26, 26, 7); ctx.fill(); }
+        let x = x0;
+        const tokens = [{ text: `${g.name}${g.group && !g.people.length ? ":" : ` (${g.people.length}):`}`, color: C.fg, weight: 700 }, ...(g.group && !g.people.length ? [{ text: "Lo hace el grupo", color: C.muted, weight: 400 }] : g.people.map((p, i) => ({ text: p.name + (p.covering ? " (cubre)" : "") + (i < g.people.length - 1 ? "," : ""), color: p.covering ? C.blue : C.fg, weight: 400 })))];
+        for (const token of tokens) {
+          font(ctx, 28, token.weight);
+          const pieces = ctx.measureText(token.text).width > max - x0 ? wrap(ctx, token.text, max - x0) : [token.text];
+          for (const piece of pieces) {
+            const width = ctx.measureText(piece).width;
+            if (x + width > max && x > x0) { x = x0; y += lh; }
+            if (draw) { ctx.fillStyle = token.color; ctx.fillText(piece, x, y + 28); }
+            x += width + 8;
+          }
+        }
+        y += lh + 8;
+      }
+    });
+  }
+  if (m.off.length) card(`Fiesta (${m.off.length})`, C.blue, C.blueBg, () => text(m.off.join(", "), PAD + 28, 28, 400, C.fg, inner - 56));
+  for (const [groups, title, count, color, bg] of [[m.vacation, "Vacaciones", m.counts.vacation, C.teal, C.tealBg], [m.sick, "Bajas", m.counts.sick, C.purple, C.purpleBg]] as const) {
+    if (groups.length) card(`${title} (${count})`, color, bg, () => {
+      const labels = new Set(groups.map((g) => g.label));
+      for (const g of groups) inline(labels.size > 1 ? `${g.label}:` : "", g.members.map((p) => p.reason ? `${p.name} (${p.reason})` : p.name).join(", "), null);
     });
   }
 
@@ -429,7 +431,7 @@ function paint(ctx: Ctx, m: ShareModel, draw: boolean, breaks?: PageBreaks): num
     });
   }
 
-  return y + PAD - 24;
+  return y + (noHeader ? 0 : PAD - 24);
 }
 
 /** El informe dibujado en un canvas (ancho 1080 px, alto el justo). */
@@ -463,48 +465,93 @@ export function paintPageFooter(ctx: Ctx, text: string) {
   ctx.fillText(text, (W - ctx.measureText(text).width) / 2, PAGE_H - 26);
 }
 
-/** Tramos del informe (en px de la columna alta) que van en cada hoja A4. */
-function reportRanges(m: ShareModel) {
-  const probe = document.createElement("canvas").getContext("2d");
-  if (!probe) throw new Error("Canvas no disponible");
+/** Personal en dos columnas; mide y pinta con la misma geometría. */
+function paintStaff(ctx: Ctx, m: ShareModel, k: number, draw: boolean): number {
+  const width = W / k, pad = 40, inner = width - pad * 2, col = (inner - 14) / 2;
+  let y = pad;
+  const write = (str: string, x: number, yy: number, size: number, weight: number, color: string) => {
+    font(ctx, size, weight); if (draw) { ctx.fillStyle = color; ctx.fillText(str, x, yy + size); }
+  };
+  write("🌙 Informe de noche", pad, y, 38, 800, C.fg); y += 50;
+  write(`${m.title} · ${m.shift}`, pad, y, 22, 500, C.muted); y += 42;
+  const chips = [["working", m.counts.working, "trabajan", C.green, C.greenBg], ["off", m.counts.off, "fiesta", C.blue, C.blueBg], ["away", m.counts.vacation, "vacaciones", C.teal, C.tealBg], ["away", m.counts.sick, "bajas", C.purple, C.purpleBg], ["missing", m.counts.missing, "faltan", C.red, C.redBg]] as const;
+  const shown = chips.filter(([key, n]) => !m.hidden.includes(key) && (key === "working" || n > 0));
+  const cw = (inner - 12 * Math.max(0, shown.length - 1)) / Math.max(1, shown.length);
+  shown.forEach(([, n, label, color, bg], i) => { const x = pad + i * (cw + 12); if (draw) { ctx.fillStyle = bg; roundRect(ctx, x, y, cw, 76, 16); ctx.fill(); } font(ctx, 32, 800); write(String(n), x + (cw - ctx.measureText(String(n)).width) / 2, y + 3, 32, 800, color); font(ctx, 19, 600); write(label, x + (cw - ctx.measureText(label).width) / 2, y + 44, 19, 600, color); });
+  if (shown.length) y += 92;
+  const card = (x: number, top: number, title: string, color: string, bg: string, rows: { label?: string; parts: { text: string; color?: string }[]; swatch?: string }[]) => {
+    let yy = top + 58;
+    const body = (paint: boolean) => {
+      yy = top + 58;
+      rows.forEach((row, i) => {
+        if (i && paint) { ctx.fillStyle = C.line; ctx.fillRect(x + 16, yy - 6, col - 32, 1); }
+        const left = x + 18 + (row.swatch ? 22 : 0), right = x + col - 18;
+        if (row.swatch && paint) { ctx.fillStyle = row.swatch; ctx.fillRect(x + 18, yy + 5, 14, 14); }
+        let xx = left;
+        const tokens = [...(row.label ? [{ text: row.label, bold: true, color: C.fg }] : []), ...row.parts.map((p) => ({ ...p, bold: false }))];
+        for (const token of tokens) {
+          font(ctx, 21, token.bold ? 700 : token.color === C.red ? 600 : 400);
+          const pieces = ctx.measureText(token.text).width > right - left ? wrap(ctx, token.text, right - left) : [token.text];
+          for (const piece of pieces) {
+            const w = ctx.measureText(piece).width;
+            if (xx + w > right && xx > left) { yy += 29; xx = left; }
+            if (paint) { ctx.fillStyle = token.color ?? C.fg; ctx.fillText(piece, xx, yy + 21); }
+            xx += w + 6;
+          }
+        }
+        yy += 39;
+      });
+      return yy + 8;
+    };
+    const bottom = body(false);
+    if (draw) { ctx.fillStyle = C.card; roundRect(ctx, x, top, col, bottom - top, 16); ctx.fill(); ctx.fillStyle = bg; roundRect(ctx, x, top, col, 46, 16); ctx.fill(); ctx.fillRect(x, top + 24, col, 22); write(title, x + 18, top + 8, 22, 700, color); body(true); }
+    return bottom + 14;
+  };
+  let left = y, right = y;
+  if (m.working.length) left = card(pad, left, `Trabajan (${m.counts.working}) · por pasillos`, C.green, C.greenBg, m.working.map((g) => ({ label: `${g.name}${g.group && !g.people.length ? ":" : ` (${g.people.length}):`}`, swatch: g.color, parts: g.group && !g.people.length ? [{ text: "Lo hace el grupo", color: C.muted }] : g.people.map((p, i) => ({ text: p.name + (p.covering ? " (cubre)" : "") + (i < g.people.length - 1 ? "," : ""), color: p.covering ? C.blue : C.fg })) })));
+  const rx = pad + col + 14;
+  const simple = (title: string, color: string, bg: string, texts: string[]) => { if (texts.length) right = card(rx, right, title, color, bg, [{ parts: texts.map((text, i) => ({ text: text + (i < texts.length - 1 ? "," : ""), color: color === C.red ? C.red : C.fg })) }]); };
+  simple(`Fiesta (${m.off.length})`, C.blue, C.blueBg, m.off);
+  for (const [groups, title, count, color, bg] of [[m.vacation, "Vacaciones", m.counts.vacation, C.teal, C.tealBg], [m.sick, "Bajas", m.counts.sick, C.purple, C.purpleBg]] as const) {
+    const labels = new Set(groups.map((g) => g.label));
+    if (groups.length) right = card(rx, right, `${title} (${count})`, color, bg, groups.map((g) => ({ label: labels.size > 1 ? `${g.label}:` : undefined, parts: g.members.map((p, i) => ({ text: p.name + (p.reason ? ` (${p.reason})` : "") + (i < g.members.length - 1 ? "," : "") })) })));
+  }
+  simple(`Faltan (${m.missing.length})`, C.red, C.redBg, m.missing.map((p) => p.name));
+  if (m.times.length) right = card(rx, right, "Horarios", C.amber, C.amberBg, m.times.map((text) => ({ parts: [{ text: `• ${text}` }] })));
+  if (m.overtime) right = card(rx, right, `Horas extra · ${m.overtime.total}`, C.amber, C.amberBg, m.overtime.items.map((text) => ({ parts: [{ text: `• ${text}` }] })));
+  return Math.max(left, right) * k;
+}
+
+function planReportPages(m: ShareModel) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) throw new Error("Canvas no disponible");
+  const rest: ShareModel = { ...m, working: [], off: [], vacation: [], sick: [], missing: [], times: [], overtime: null };
   const breaks: PageBreaks = { major: [], minor: [] };
-  const total = paint(probe, m, false, breaks);
-  return planPages(total, breaks, PAGE_H - PAGE_FOOT, PAGE_H - PAGE_TOP - PAGE_FOOT);
+  const total = paint(ctx, rest, false, breaks, true);
+  const available = PAGE_H - PAGE_FOOT;
+  const chosen = chooseFirstPageScale((k) => paintStaff(ctx, m, k, false), total, available);
+  const height = paintStaff(ctx, m, chosen.scale, false);
+  const split = splitAfterFirstPage(total, breaks, available - height - 16, PAGE_H - PAGE_TOP - PAGE_FOOT);
+  return { rest, height, ...chosen, onFirst: split.onFirst, ranges: split.ranges, scaleRest: split.scale };
 }
 
-/** Nº de hojas A4 que ocupa el informe (para numerar las páginas del PDF antes de pintarlas). */
-export function reportPageCount(m: ShareModel): number {
-  return reportRanges(m).ranges.length;
-}
+export function reportPageCount(m: ShareModel): number { return 1 + planReportPages(m).ranges.length; }
 
-/**
- * El informe en hojas A4 verticales: cada hoja es un canvas de 1080 × 1527 px lógicos (× `scale` para más nitidez),
- * cortadas entre bloques. `total` = nº de páginas de todo el PDF (para «Página 1 de N»); por defecto, las del informe.
- */
 export function renderReportA4(m: ShareModel, scale = 2, total?: number): HTMLCanvasElement[] {
-  const { ranges, scale: fit } = reportRanges(m);
-  const of = total ?? ranges.length;
-  return ranges.map(([start, end], i) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = W * scale;
-    canvas.height = PAGE_H * scale;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas no disponible");
-    ctx.scale(scale, scale);
-    ctx.fillStyle = C.bg;
-    ctx.fillRect(0, 0, W, PAGE_H);
-    const top = i === 0 ? 0 : PAGE_TOP;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, top, W, Math.min((end - start) * fit, PAGE_H - PAGE_FOOT - top));
-    ctx.clip();
-    ctx.translate((W - W * fit) / 2, top);
-    ctx.scale(fit, fit);
-    ctx.translate(0, -start);
-    paint(ctx, m, true);
-    ctx.restore();
-    paintPageFooter(ctx, `${m.title} · Página ${i + 1} de ${of}`);
-    return canvas;
+  const plan = planReportPages(m), count = 1 + plan.ranges.length, of = total ?? count;
+  return Array.from({ length: count }, (_, i) => {
+    const canvas = document.createElement("canvas"); canvas.width = W * scale; canvas.height = PAGE_H * scale;
+    const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("Canvas no disponible");
+    ctx.scale(scale, scale); ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, PAGE_H);
+    if (i === 0) {
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, PAGE_H - PAGE_FOOT); ctx.clip(); ctx.scale(plan.scale, plan.scale); paintStaff(ctx, m, plan.scale, true); ctx.restore();
+    }
+    const range = i === 0 ? plan.onFirst : plan.ranges[i - 1];
+    if (range) {
+      const [start, end] = range, top = i === 0 ? plan.height + 16 : PAGE_TOP, fit = i === 0 ? 1 : plan.scaleRest;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, Math.min((end - start) * fit, PAGE_H - PAGE_FOOT - top)); ctx.clip(); ctx.translate((W - W * fit) / 2, top); ctx.scale(fit, fit); ctx.translate(0, -start); paint(ctx, plan.rest, true, undefined, true); ctx.restore();
+    }
+    paintPageFooter(ctx, `${m.title} · Página ${i + 1} de ${of}`); return canvas;
   });
 }
 

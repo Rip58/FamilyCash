@@ -62,3 +62,39 @@ export function planPages(total: number, breaks: PageBreaks, firstH: number, nex
   }
   return { scale: 1, ranges };
 }
+
+/** Escala máxima del personal, dando preferencia a que quepa todo sin bajar de 1. */
+export function chooseFirstPageScale(heightAt: (k: number) => number, restHeight: number, available: number) {
+  const candidates = Array.from({ length: 17 }, (_, i) => (130 - i * 5) / 100);
+  const all = candidates.find((k) => k >= 1 && heightAt(k) + (restHeight > 0 ? 16 + restHeight : 0) <= available);
+  if (all !== undefined) return { scale: all, overflow: false };
+  const personal = candidates.find((k) => heightAt(k) <= available);
+  return { scale: personal ?? 0.5, overflow: personal === undefined };
+}
+
+/** En la primera hoja solo se admiten tarjetas completas. */
+export function splitAfterFirstPage(total: number, breaks: PageBreaks, firstRemaining: number, nextH: number) {
+  if (total <= 0) return { onFirst: null, ranges: [] as [number, number][], scale: 1 };
+  const cut = firstRemaining <= 0 ? 0 : total <= firstRemaining ? total : Math.max(0, ...breaks.major.filter((x) => x > 0 && x <= firstRemaining));
+  const remainingBreaks = { major: breaks.major.filter((x) => x > cut).map((x) => x - cut), minor: breaks.minor.filter((x) => x > cut).map((x) => x - cut) };
+  const next = cut < total ? planPages(total - cut, remainingBreaks, nextH, nextH) : { ranges: [], scale: 1 };
+  return { onFirst: cut > 0 ? [0, cut] as [number, number] : null, ranges: next.ranges.map(([a, b]) => [a + cut, b + cut] as [number, number]), scale: next.scale };
+}
+
+/** Distribución que maximiza el área visible y favorece la foto más pequeña. */
+export function photoGrid(sizes: { width: number; height: number }[], width: number, height: number, gap = 16) {
+  let best = { cols: 1, rows: sizes.length, cellW: width, cellH: height, score: -1 };
+  for (let cols = 1; cols <= sizes.length; cols++) {
+    const rows = Math.ceil(sizes.length / cols);
+    const cellW = (width - gap * (cols - 1)) / cols;
+    const cellH = (height - gap * (rows - 1)) / rows;
+    const areas = sizes.map((s) => { const k = Math.min(cellW / s.width, cellH / s.height); return s.width * s.height * k * k; });
+    const score = areas.reduce((a, b) => a + b, 0) + 0.5 * sizes.length * Math.min(...areas);
+    if (score > best.score) best = { cols, rows, cellW, cellH, score };
+  }
+  return best;
+}
+
+export function photoPageRanges(count: number): [number, number][] {
+  return Array.from({ length: Math.ceil(count / 6) }, (_, i) => [i * 6, Math.min(count, i * 6 + 6)]);
+}

@@ -70,16 +70,23 @@ export interface ShareNotification {
   photos: number;
 }
 
+export interface ShareWorkingGroup {
+  name: string; color: string;
+  people: { name: string; covering: boolean }[];
+  group: boolean;
+}
+
 export interface ShareModel {
   /** Módulos que esta vez no salen (se eligen en la página de Informe). */
   hidden: ReportModule[];
   title: string;
   shift: string;
-  counts: { working: number; off: number; away: number; missing: number };
-  /** Quién trabaja esta noche, por orden alfabético (sin separar por departamentos: eso va en la tabla de pasillos). */
-  working: string[];
+  counts: { working: number; off: number; vacation: number; sick: number; missing: number };
+  /** Quién trabaja en cada departamento de la noche. */
+  working: ShareWorkingGroup[];
   off: string[];
-  away: ShareAway[];
+  vacation: ShareAway[];
+  sick: ShareAway[];
   missing: ShareMissing[];
   emptyDepartments: string[];
   times: string[];
@@ -116,8 +123,7 @@ export function colorEmoji(hex: string): string {
 }
 
 /**
- * 1.ª página del PDF: igual que la imagen pero sin las notas con foto (ya van en las páginas siguientes, cada foto con
- * su nota debajo); en su lugar, una línea que lo dice.
+ * Informe del PDF sin las notas con foto: se agrupan en las páginas siguientes con su texto encima.
  */
 export function pdfShareModel(report: DayReport, hidden: ReportModule[] = []): ShareModel {
   // Las notificaciones se quedan siempre en el informe (llevan la firma); sus fotos van además en su hoja.
@@ -132,20 +138,23 @@ export function pdfShareModel(report: DayReport, hidden: ReportModule[] = []): S
 
 export function buildShareModel(report: DayReport, hidden: ReportModule[] = []): ShareModel {
   const show = (k: ReportModule) => !hidden.includes(k);
-  // Trabajan: solo los nombres (el reparto por departamentos va en la tabla de pasillos, más abajo).
-  const working = [...report.departments.flatMap((d) => d.members), ...report.unassigned]
-    .map((m) => m.name)
-    .sort((x, y) => x.localeCompare(y, "es"));
+  const working: ShareWorkingGroup[] = report.departments.map((d) => ({
+    name: d.name, color: d.color, group: d.byGroup,
+    people: [...d.members.map((p) => ({ name: p.name, covering: false })), ...d.covering.map((p) => ({ name: p.name, covering: true }))],
+  }));
+  if (report.unassigned.length) working.push({ name: "Sin asignar", color: "#8e8e93", group: false, people: report.unassigned.map((p) => ({ name: p.name, covering: false })) });
 
   // Faltan = les tocaba trabajar y no han venido, o tienen «Falta» (ABSENT). Fiesta, vacaciones y bajas son normales.
   const off = report.absences
     .filter((g) => g.dayOff)
     .flatMap((g) => g.members.filter((m) => !m.noShow).map((m) => m.name));
   const isMissing = (g: DayReport["absences"][number], m: { noShow: boolean }) => g.absent || m.noShow;
-  const away: ShareAway[] = report.absences
+  const away = report.absences
     .filter((g) => !g.dayOff)
-    .map((g) => ({ label: g.label, members: g.members.filter((m) => !isMissing(g, m)).map(({ name, reason }) => ({ name, reason })) }))
+    .map((g) => ({ code: g.code, label: g.label, members: g.members.filter((m) => !isMissing(g, m)).map(({ name, reason }) => ({ name, reason })) }))
     .filter((g) => g.members.length > 0);
+  const vacation: ShareAway[] = away.filter((g) => g.code === "VACATION").map(({ label, members }) => ({ label, members }));
+  const sick: ShareAway[] = away.filter((g) => g.code !== "VACATION").map(({ label, members }) => ({ label, members }));
   const missing: ShareMissing[] = report.absences.flatMap((g) =>
     g.members.filter((m) => isMissing(g, m)).map((m) => ({ name: m.name, label: g.label, reason: m.reason, color: g.color })),
   );
@@ -212,12 +221,14 @@ export function buildShareModel(report: DayReport, hidden: ReportModule[] = []):
     counts: {
       working: report.presentCount,
       off: off.length,
-      away: away.reduce((n, g) => n + g.members.length, 0),
+      vacation: vacation.reduce((n, g) => n + g.members.length, 0),
+      sick: sick.reduce((n, g) => n + g.members.length, 0),
       missing: missing.length,
     },
     working: show("working") ? working : [],
     off: show("off") ? off : [],
-    away: show("away") ? away : [],
+    vacation: show("away") ? vacation : [],
+    sick: show("away") ? sick : [],
     missing: show("missing") ? missing : [],
     emptyDepartments: report.emptyDepartments,
     times: show("times") ? times : [],
@@ -248,14 +259,15 @@ export function shareModelToText(m: ShareModel): string {
   const summary = [
     on("working") && `✅ ${m.counts.working} trabajan`,
     on("off") && m.counts.off > 0 && `🏖️ ${m.counts.off} fiesta`,
-    on("away") && m.counts.away > 0 && `🌴 ${m.counts.away} vacaciones/baja`,
+    on("away") && m.counts.vacation > 0 && `🌴 ${m.counts.vacation} vacaciones`,
+    on("away") && m.counts.sick > 0 && `🤒 ${m.counts.sick} bajas`,
     on("missing") && m.counts.missing > 0 && `🔴 ${m.counts.missing} faltan`,
   ].filter(Boolean);
   if (summary.length > 0) L.push(summary.join(" · "));
 
   if (m.working.length > 0) {
     L.push("", `✅ TRABAJAN (${m.counts.working})`);
-    L.push(m.working.join(", "));
+    for (const g of m.working) L.push(`${colorEmoji(g.color)} ${g.name}${g.group && !g.people.length ? ": lo hace el grupo" : ` (${g.people.length}): ${g.people.map((p) => p.name + (p.covering ? " (cubre)" : "")).join(", ")}`}`);
   }
 
   if (m.off.length > 0) {
@@ -263,11 +275,15 @@ export function shareModelToText(m: ShareModel): string {
     L.push(m.off.join(", "));
   }
 
-  if (m.away.length > 0) {
-    L.push("", `🌴 VACACIONES Y BAJAS (${m.counts.away})`);
-    for (const g of m.away) {
-      L.push(`${g.label}: ${g.members.map((p) => (p.reason ? `${p.name} (${p.reason})` : p.name)).join(", ")}`);
-    }
+  const names = (g: ShareAway) => g.members.map((p) => p.reason ? `${p.name} (${p.reason})` : p.name).join(", ");
+  if (m.vacation.length) {
+    L.push("", `🌴 VACACIONES (${m.counts.vacation})`, m.vacation.map(names).join(", "));
+  }
+  if (m.sick.length) {
+    L.push("", `🤒 BAJAS (${m.counts.sick})`);
+    const labels = new Set(m.sick.map((g) => g.label));
+    if (labels.size === 1) L.push(m.sick.map(names).join(", "));
+    else for (const g of m.sick) L.push(`${g.label}: ${names(g)}`);
   }
 
   if (m.missing.length > 0) {
@@ -323,5 +339,5 @@ export function shareModelToText(m: ShareModel): string {
 /** Módulos con contenido, siempre calculados con todos activados. */
 export function availableModules(report: DayReport): ReportModule[] {
   const m = buildShareModel(report, []);
-  return REPORT_MODULES.filter(({ key }) => key === "overtime" ? !!m.overtime : m[key].length > 0).map(({ key }) => key);
+  return REPORT_MODULES.filter(({ key }) => key === "overtime" ? !!m.overtime : key === "away" ? m.vacation.length + m.sick.length > 0 : m[key].length > 0).map(({ key }) => key);
 }

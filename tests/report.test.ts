@@ -20,6 +20,7 @@ const st = (code: string, label: string, isWorking: boolean, sortOrder: number):
 });
 const WORK = st("WORK", "Trabaja", true, 0);
 const OFF = st("OFF", "Fiesta", false, 1);
+const VACATION = st("VACATION", "Vacaciones", false, 2);
 const SICK = st("SICK", "Baja laboral", false, 3);
 const ABSENT = st("ABSENT", "Falta", false, 5);
 const statusTypes = [WORK, OFF, SICK, ABSENT];
@@ -142,13 +143,13 @@ describe("buildDayReport", () => {
     expect(t).toContain("🌙 INFORME DE NOCHE\n📅 Lunes 28 sep");
     expect(t).toContain("Beto se va 2 h 30 min antes (sale a las 04:00) — Médico");
     expect(t).toContain("Eva se queda 1 h más");
-    expect(t).toContain("🌴 VACACIONES Y BAJAS (1)\nBaja laboral: Dani (Gripe)");
+    expect(t).toContain("🤒 BAJAS (1)\nDani (Gripe)");
     expect(t).not.toContain("FALTAN");
     expect(t).toContain("Ana llega tarde a las 22:15 (+45 min) — Tren");
     // Orden: trabajan → fiesta → faltan.
     expect(t.indexOf("TRABAJAN")).toBeGreaterThan(0);
-    expect(t.indexOf("VACACIONES")).toBeGreaterThan(t.indexOf("TRABAJAN"));
-    // «Trabajan» = solo nombres, sin separar por departamentos (eso va en la tabla de pasillos).
+    expect(t.indexOf("BAJAS")).toBeGreaterThan(t.indexOf("TRABAJAN"));
+    // «Trabajan» agrupa por departamento.
     expect(t).toMatch(/✅ TRABAJAN \(\d+\)\n[^\n]*Ana[^\n]*/);
     expect(t).not.toContain("Droguería:");
     expect(t).not.toContain("*");
@@ -235,17 +236,31 @@ describe("exportación visual", () => {
     const roster = getDayRoster({ date: MON, employees, entries, departments, statusTypes });
     const m = buildShareModel(buildDayReport({ roster, shift: DEFAULT_SHIFT, sections: [], departments }));
     expect(m.off).toEqual(["Fran"]);
-    expect(m.away).toEqual([{ label: "Baja laboral", members: [{ name: "Dani", reason: "Gripe" }] }]);
+    expect(m.sick).toEqual([{ label: "Baja laboral", members: [{ name: "Dani", reason: "Gripe" }] }]);
     expect(m.missing.map((x) => x.name).sort()).toEqual(["Jorge", "Mikael", "Mike"]);
-    expect(m.counts).toEqual({ working: 1, off: 1, away: 1, missing: 3 });
+    expect(m.counts).toEqual({ working: 1, off: 1, vacation: 0, sick: 1, missing: 3 });
     const t = shareModelToText(m);
     expect(t).toContain("Mike, Jorge, Mikael");
     expect(t).toContain("• Mike: Incidencia: no ha venido — No avisa");
     expect(m.notes.find((g) => g.who === "Mike")?.incident).toEqual([true]);
-    expect(t).toContain("Baja laboral: Dani (Gripe)");
-    const order = ["TRABAJAN", "FIESTA", "VACACIONES Y BAJAS", "FALTAN (3)"].map((k) => t.indexOf(k));
+    expect(t).toContain("Dani (Gripe)");
+    const order = ["TRABAJAN", "FIESTA", "BAJAS", "FALTAN (3)"].map((k) => t.indexOf(k));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(order[0]).toBeGreaterThan(0);
+  });
+  it("fiesta pegada a vacaciones y ausencias efectivas se clasifican sin duplicar", () => {
+    const employees = [emp("Ana"), emp("Luis"), emp("Dani"), emp("Eva"), emp("Sin", { defaultDepartmentId: null })];
+    const entries = [entry("Ana", MON, OFF), entry("Ana", "2026-09-29", VACATION), entry("Luis", MON, WORK, { actualStatusTypeId: VACATION.id }), entry("Dani", MON, SICK), entry("Eva", MON, WORK, { actualStatusTypeId: SICK.id }), entry("Sin", MON, WORK)];
+    const roster = getDayRoster({ date: MON, employees, entries, departments, statusTypes: [...statusTypes, VACATION] });
+    const report = buildDayReport({ roster, shift: DEFAULT_SHIFT, sections: [], departments });
+    const m = buildShareModel(report);
+    expect(m.vacation.flatMap((g) => g.members.map((p) => p.name))).toEqual(["Ana"]);
+    expect(m.sick.flatMap((g) => g.members.map((p) => p.name))).toEqual(["Dani"]);
+    expect(m.missing.map((p) => p.name).sort()).toEqual(["Eva", "Luis"]);
+    expect(m.working.at(-1)?.name).toBe("Sin asignar");
+    expect(availableModules(report)).toContain("away");
+    expect(buildShareModel(report, ["away"]).vacation).toEqual([]);
+    expect(shareModelToText(m)).toContain("🌴 VACACIONES (1)");
   });
   it("los pasillos con datos hacen que el informe no esté vacío", () => {
     const roster = getDayRoster({ date: MON, employees: [], entries: [], departments, statusTypes });
@@ -375,15 +390,16 @@ describe("exportación visual", () => {
     expect(none).not.toContain("trabajan");
     expect(none).toContain("📅");
   });
-  it("«Trabajan» son solo nombres por orden alfabético: quien cubre varios departamentos sale una vez", () => {
+  it("«Trabajan» muestra cada pasillo y marca las coberturas", () => {
     const deps = [...departments, dep("cer", "Cervezas", 2, 1), dep("ace", "Aceitunas", 3, 1)];
     const employees = [emp("Marta"), emp("Ana"), emp("Luis"), emp("Edwin", { defaultExtraDepartmentIds: ["cer", "ace"] }), emp("Pau", { defaultDepartmentId: "bot" })];
     const entries = employees.map((e) => entry(e.id, MON, WORK));
     const roster = getDayRoster({ date: MON, employees, entries, departments: deps, statusTypes });
     const m = buildShareModel(buildDayReport({ roster, shift: DEFAULT_SHIFT, sections: [], departments: deps }));
-    expect(m.working).toEqual(["Ana", "Edwin", "Luis", "Marta", "Pau"]);
+    expect(m.working.map((g) => g.name)).toEqual(["Droguería", "Botellería", "Cervezas", "Aceitunas"]);
+    expect(m.working[2]?.people).toEqual([{ name: "Edwin", covering: true }]);
     expect(m.counts.working).toBe(5);
-    expect(shareModelToText(m)).toContain("✅ TRABAJAN (5)\nAna, Edwin, Luis, Marta, Pau");
+    expect(shareModelToText(m)).toContain("Edwin (cubre)");
   });
   it("PDF: las notas con foto no se repiten en la 1.ª página (van con su foto)", () => {
     const roster = getDayRoster({ date: MON, employees: [emp("Ana")], entries: [entry("Ana", MON, WORK)], departments, statusTypes });
@@ -406,7 +422,8 @@ describe("exportación visual", () => {
     expect(roster.groupDepartments.map((d) => d.name)).toEqual(["Cervezas"]);
     const m = buildShareModel(buildDayReport({ roster, shift: DEFAULT_SHIFT, sections: [], departments: deps }));
     // El «Grupo» no es una persona: no sale en «Trabajan» ni cuenta.
-    expect(m.working).toEqual(["Ana", "Pau"]);
+    expect(m.working.find((g) => g.name === "Cervezas")).toMatchObject({ group: true, people: [] });
+    expect(availableModules(buildDayReport({ roster, shift: DEFAULT_SHIFT, sections: [], departments: deps }))).toContain("working");
     expect(m.counts.working).toBe(2);
   });
   it("«Grupo» no cuenta si al final hay alguien en el departamento", () => {

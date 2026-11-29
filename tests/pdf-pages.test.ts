@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choosePageRanges, planPages } from "@/lib/pdf-pages";
+import { choosePageRanges, planPages, chooseFirstPageScale, splitAfterFirstPage, photoGrid, photoPageRanges } from "@/lib/pdf-pages";
 
 describe("reparto del informe en hojas", () => {
   it("cabe en una hoja", () => {
@@ -39,5 +39,36 @@ describe("reparto del informe en hojas", () => {
   });
   it("evita dejar una fila pequeña al final de la tarjeta", () => {
     expect(choosePageRanges(1100, { major: [0], minor: [700, 950] }, 1000, 1000)[0]).toEqual([0, 700]);
+  });
+});
+
+describe("primera hoja y fotos", () => {
+  it("elige la escala según las prioridades y detecta desbordamiento", () => {
+    expect(chooseFirstPageScale((k) => 500 * k, 200, 1000)).toEqual({ scale: 1.3, overflow: false });
+    expect(chooseFirstPageScale((k) => 800 * k, 184, 1000).scale).toBe(1);
+    expect(chooseFirstPageScale((k) => 800 * k, 200, 1000).scale).toBe(1.25);
+    expect(chooseFirstPageScale(() => 1001, 0, 1000)).toEqual({ scale: 0.5, overflow: true });
+  });
+  it("solo coloca tarjetas enteras y conserva rangos continuos", () => {
+    const breaks = { major: [0, 400, 900], minor: [300, 600, 1200] };
+    expect(splitAfterFirstPage(1200, breaks, 1200, 1000).onFirst).toEqual([0, 1200]);
+    expect(splitAfterFirstPage(1200, breaks, 200, 1000).onFirst).toBeNull();
+    expect(splitAfterFirstPage(1200, breaks, 500, 1000).onFirst).toEqual([0, 400]);
+    expect(splitAfterFirstPage(1200, breaks, 0, 1000).onFirst).toBeNull();
+    const big = splitAfterFirstPage(2500, { major: [0], minor: [800, 1600] }, 500, 1000);
+    expect(big.onFirst).toBeNull();
+    expect(big.ranges.every(([a, b], i) => b > a && (i === 0 || a === big.ranges[i - 1]![1]))).toBe(true);
+    expect(big.ranges.at(-1)?.[1]).toBe(2500);
+  });
+  it("elige la cuadrícula y cuenta páginas incluso con fotos no disponibles", () => {
+    expect(photoGrid([{ width: 3, height: 4 }], 900, 1000).cols).toBe(1);
+    expect(photoGrid([{ width: 4, height: 3 }, { width: 4, height: 3 }], 900, 1000).cols).toBe(1);
+    expect(photoGrid([{ width: 3, height: 4 }, { width: 3, height: 4 }], 900, 1000).cols).toBe(2);
+    expect(photoGrid([{ width: 4, height: 3 }, { width: 3, height: 4 }, { width: 4, height: 3 }, { width: 3, height: 4 }], 900, 1000).cols).toBe(2);
+    for (const [n, pages] of [[1, 1], [6, 1], [7, 2], [12, 2], [13, 3], [15, 3]]) {
+      const photos = Array(n).fill(null);
+      expect(photoPageRanges(photos.length)).toHaveLength(pages!);
+      expect(photoPageRanges(photos.length).at(-1)?.[1]).toBe(n);
+    }
   });
 });
