@@ -54,7 +54,7 @@ export function VacationPlanner({
   signedAt: string | null;
   signedRanges: VacationRange[];
   pendingSignature: boolean;
-  messages: { id: string; fromOwner: boolean; text: string; at: string }[];
+  messages: { id: string; fromOwner: boolean; kind: string; text: string; at: string }[];
   unseen: number;
 }) {
   const router = useRouter();
@@ -323,7 +323,7 @@ export function VacationPlanner({
       <section ref={chatRef} aria-label="Mensajes" className="flex scroll-mt-4 flex-col gap-2 rounded-card bg-surface p-3">
         <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wide text-muted">Mensajes con tu encargado</h2>
         {messages.length === 0 && <p className="px-1 text-[14px] text-muted">Si necesitas explicar algo, escríbelo aquí.</p>}
-        {messages.map((m) => (
+        {messages.map((m) => m.kind === "SUBMIT" ? <p key={m.id} className="text-center text-[12px] text-muted">Enviado el {m.at}: {m.text}</p> : (
           <div
             key={m.id}
             className={cn(

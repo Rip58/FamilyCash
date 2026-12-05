@@ -1,8 +1,9 @@
 "use client";
 
+import { useVacationNews } from "./VacationNews";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   type VacationPersonDetail,
   applyVacationsToPlanning,
@@ -14,6 +15,8 @@ import {
   setVacationStatus,
 } from "@/app/actions/vacations";
 import { Segmented } from "@/components/ui/Segmented";
+import { MonthGrid, YearTable } from "./VacationCalendarViews";
+import type { vacationGrid, vacationYearSummary } from "@/lib/vacations";
 import { SignaturesTab } from "./SignaturesTab";
 import { Stepper } from "@/components/settings/kit";
 import { Toggle } from "@/components/ui/Toggle";
@@ -44,6 +47,11 @@ const href = (monday: DateStr) => `/semana/vacaciones?semana=${monday}`;
  */
 export function VacationOverview({
   year,
+  view,
+  month: selectedMonth,
+  monthGrid,
+  yearSummary,
+  blockedWeeks,
   monday,
   prev,
   next,
@@ -59,30 +67,47 @@ export function VacationOverview({
   okCount,
   toSign,
   cancelRequests,
+  initialPerson,
 }: {
   year: number;
+  view: "semana" | "mes" | "anio";
+  month: number;
+  monthGrid: ReturnType<typeof vacationGrid> | null;
+  yearSummary: ReturnType<typeof vacationYearSummary> | null;
+  blockedWeeks: string[];
   monday: DateStr;
   prev: DateStr | null;
   next: DateStr | null;
-  grid: { days: DateStr[]; groups: VacGridGroup[]; overDays: number };
+  grid: { days: DateStr[]; groups: VacGridGroup[]; overDays: number } | null;
   rule: VacationWeekView | null;
   ruleRange: WeekRuleRange | null;
   sent: number;
   total: number;
   conflicts: (VacationConflict & { names: string[] })[];
   conflictPeriodIds: string[];
-  unread: Record<string, number>;
+  unread: { messages: Record<string, number>; submits: Record<string, number> };
   cleanSentIds: string[];
   okCount: number;
   toSign: number;
   cancelRequests: number;
+  initialPerson: { id: string; name: string } | null;
 }) {
+  const router = useRouter();
   const [menu, setMenu] = useState(false);
   const [tab, setTab] = useState<"personas" | "solapes" | "firmas">("personas");
-  const unreadTotal = Object.values(unread).reduce((a, b) => a + b, 0);
-  const [person, setPerson] = useState<{ id: string; name: string; open: boolean } | null>(null);
+  const { news } = useVacationNews();
+  const currentUnread = news ? { messages: Object.fromEntries(news.items.map(i => [i.employeeId, i.messages])), submits: Object.fromEntries(news.items.map(i => [i.employeeId, i.submits])) } : unread;
+  const unreadTotal = Object.values(currentUnread.messages).reduce((a, b) => a + b, 0);
+  const [person, setPerson] = useState<{ id: string; name: string; open: boolean } | null>(initialPerson ? { ...initialPerson, open: true } : null);
+  useEffect(() => {
+    if (initialPerson) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("persona");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  }, [initialPerson]);
   const navBtn = "flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[26px] leading-none text-accent active:bg-surface-2";
-  const month = monday < `${year}-01-01` ? 0 : Number(monday.slice(5, 7)) - 1;
+  const month = view === "mes" ? selectedMonth : monday < `${year}-01-01` ? 0 : Number(monday.slice(5, 7)) - 1;
 
   return (
     <div className="pt-2">
@@ -91,54 +116,25 @@ export function VacationOverview({
           <span className="text-[24px] leading-none">‹</span> Semana
         </Link>
         <h1 className="text-[17px] font-semibold">Vacaciones {year}</h1>
-        <button
+        {view === "semana" ? <button
           type="button"
           aria-label="Reglas de esta semana"
           onClick={() => setMenu(true)}
           className="press flex h-11 w-11 items-center justify-center rounded-full text-[20px] leading-none active:bg-surface-2"
         >
           ⋯
-        </button>
+        </button> : <span className="w-11" />}
       </div>
+      <Segmented aria-label="Periodo" compact className="mb-2" value={view} onChange={(v) => router.push(v === "semana" ? href(monday) : v === "mes" ? `/semana/vacaciones?vista=mes&mes=${year}-${String(selectedMonth + 1).padStart(2, "0")}` : "/semana/vacaciones?vista=anio")} options={[{ value: "semana", label: "Semana" }, { value: "mes", label: "Mes" }, { value: "anio", label: "Año" }]} />
 
-      <header className="flex items-center justify-between gap-1">
-        {prev ? (
-          <Link href={href(prev)} aria-label="Semana anterior" className={navBtn}>
-            ‹
-          </Link>
-        ) : (
-          <span className="w-11" />
-        )}
-        <h2 className="truncate text-center text-[17px] font-semibold tracking-tight" aria-live="polite">
-          Semana {isoWeekNumber(monday)} <span className="text-muted">·</span> {formatWeekRange(monday)}
-        </h2>
-        {next ? (
-          <Link href={href(next)} aria-label="Semana siguiente" className={navBtn}>
-            ›
-          </Link>
-        ) : (
-          <span className="w-11" />
-        )}
-      </header>
-
-      <nav aria-label="Ir al mes" className="no-scrollbar -mx-4 mb-2 flex gap-1.5 overflow-x-auto px-4 py-1">
-        {MONTH_SHORT.map((m, i) => {
-          const first = weekStart(`${year}-${String(i + 1).padStart(2, "0")}-01` as DateStr);
-          return (
-            <Link
-              key={m}
-              href={href(first)}
-              ref={i === month ? (el) => el?.scrollIntoView({ block: "nearest", inline: "center" }) : undefined}
-              className={cn(
-                "flex min-h-9 shrink-0 items-center rounded-full px-3 text-[14px] font-medium capitalize",
-                i === month ? "bg-accent text-accent-fg" : "bg-surface text-fg",
-              )}
-            >
-              {m}
-            </Link>
-          );
-        })}
-      </nav>
+      {view === "anio" ? <h2 className="py-2 text-center text-[17px] font-semibold">{year}</h2> : <header className="flex items-center justify-between gap-1">
+        {(view === "semana" ? prev : selectedMonth > 0) ? <Link href={view === "semana" ? href(prev!) : `/semana/vacaciones?vista=mes&mes=${year}-${String(selectedMonth).padStart(2, "0")}`} aria-label={view === "semana" ? "Semana anterior" : "Mes anterior"} className={navBtn}>‹</Link> : <span className="w-11" />}
+        <h2 className="truncate text-center text-[17px] font-semibold capitalize" aria-live="polite">{view === "semana" ? <>Semana {isoWeekNumber(monday)} <span className="text-muted">·</span> {formatWeekRange(monday)}</> : `${new Intl.DateTimeFormat("es", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(year, selectedMonth, 1)))} ${year}`}</h2>
+        {(view === "semana" ? next : selectedMonth < 11) ? <Link href={view === "semana" ? href(next!) : `/semana/vacaciones?vista=mes&mes=${year}-${String(selectedMonth + 2).padStart(2, "0")}`} aria-label={view === "semana" ? "Semana siguiente" : "Mes siguiente"} className={navBtn}>›</Link> : <span className="w-11" />}
+      </header>}
+      {view !== "anio" && <nav aria-label="Ir al mes" className="no-scrollbar -mx-4 mb-2 flex gap-1.5 overflow-x-auto px-4 py-1">
+        {MONTH_SHORT.map((m, i) => <Link key={m} href={view === "semana" ? href(weekStart(`${year}-${String(i + 1).padStart(2, "0")}-01`)) : `/semana/vacaciones?vista=mes&mes=${year}-${String(i + 1).padStart(2, "0")}`} className={cn("flex min-h-9 shrink-0 items-center rounded-full px-3 text-[14px] font-medium capitalize", i === month ? "bg-accent text-accent-fg" : "bg-surface text-fg")}>{m}</Link>)}
+      </nav>}
 
       <p className="mb-2 flex flex-wrap gap-x-3 px-1 text-[13px] text-muted">
         <span>
@@ -146,20 +142,20 @@ export function VacationOverview({
         </span>
         {toSign > 0 && <span className="font-semibold text-[#15803d]">{toSign} sin firmar</span>}
         {cancelRequests > 0 && <span className="font-semibold text-[#b45309]">{cancelRequests} piden quitar</span>}
-        {grid.overDays > 0 && (
+        {(grid?.overDays ?? monthGrid?.overDays ?? yearSummary?.overWeeks ?? 0) > 0 && (
           <span className="font-semibold text-danger">
-            {grid.overDays} {grid.overDays === 1 ? "día pasa" : "días pasan"} del máximo
+            {view === "anio" ? `${yearSummary!.overWeeks} ${yearSummary!.overWeeks === 1 ? "semana pasa" : "semanas pasan"}` : `${(grid ?? monthGrid)!.overDays} ${(grid ?? monthGrid)!.overDays === 1 ? "día pasa" : "días pasan"}`} del máximo
           </span>
         )}
       </p>
 
-      {rule?.blocked && (
+      {view === "semana" && rule?.blocked && (
         <p className="vac-blocked mb-2 rounded-card px-4 py-2.5 text-[14px] font-semibold text-danger">
           Semana bloqueada{rule.reason ? ` · ${rule.reason}` : ""}
           {ruleRange && ruleRange.weeks > 1 && <span className="font-normal"> ({ruleRangeLabel(ruleRange)})</span>}
         </p>
       )}
-      {rule && !rule.blocked && rule.maxOverride != null && (
+      {view === "semana" && rule && !rule.blocked && rule.maxOverride != null && (
         <p className="mb-2 rounded-card bg-accent/10 px-4 py-2.5 text-[14px] font-medium text-accent">
           Esta semana: máximo {rule.maxOverride} a la vez
         </p>
@@ -180,11 +176,11 @@ export function VacationOverview({
 
       {tab === "personas" ? (
         <>
-          <Grid grid={grid} unread={unread} onPerson={(id, name) => setPerson({ id, name, open: true })} />
-          <p className="px-1 pt-3 text-[12px] text-muted">
-            V = descuenta · F = su fiesta (no cuenta) · en rojo, los días que pasan del máximo. Toca un nombre para ver sus
-            periodos, su firma y el chat. Punto azul = te ha escrito.
-          </p>
+          {grid && <><Grid grid={grid} unread={currentUnread} onPerson={(id, name) => setPerson({ id, name, open: true })} />
+            <p className="px-1 pt-3 text-[12px] text-muted">V = descuenta · F = su fiesta (no cuenta) · en rojo, los días que pasan del máximo. Punto azul = te ha escrito · naranja = ha enviado vacaciones.</p></>}
+          {monthGrid && <MonthGrid grid={monthGrid} blockedWeeks={blockedWeeks} unread={currentUnread} onPerson={(id, name) => setPerson({ id, name, open: true })} />}
+          {yearSummary && <YearTable summary={yearSummary} year={year} />}
+
         </>
       ) : tab === "firmas" ? (
         <SignaturesTab year={year} onPerson={(id, name) => setPerson({ id, name, open: true })} />
@@ -215,7 +211,7 @@ function Grid({
   onPerson,
 }: {
   grid: { days: DateStr[]; groups: VacGridGroup[] };
-  unread: Record<string, number>;
+  unread: { messages: Record<string, number>; submits: Record<string, number> };
   onPerson: (id: string, name: string) => void;
 }) {
   return (
@@ -258,10 +254,11 @@ function Grid({
                   type="button"
                   onClick={() => onPerson(r.employeeId, r.name)}
                   className="flex min-h-11 min-w-0 items-center gap-1.5 pl-2.5 pr-1 text-left text-[15px]"
-                  aria-label={`${r.name}: ver sus vacaciones${unread[r.employeeId] ? ", te ha escrito" : ""}`}
+                  aria-label={`${r.name}: ver sus vacaciones${unread.messages[r.employeeId] ? ", te ha escrito" : ""}${unread.submits[r.employeeId] ? ", ha enviado vacaciones" : ""}`}
                 >
                   <span className="truncate">{r.alias ?? r.name}</span>
-                  {!!unread[r.employeeId] && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-accent" />}
+                  {!!unread.submits[r.employeeId] && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-warning" />}
+                  {!!unread.messages[r.employeeId] && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-accent" />}
                 </button>
                 {r.cells.map((c, i) => {
                   const bad = c === "work" && g.over[i];
@@ -307,6 +304,7 @@ function WeekRuleSheet({
   range: WeekRuleRange | null;
 }) {
   const router = useRouter();
+  const { refresh } = useVacationNews();
   const [blocked, setBlocked] = useState(rule?.blocked ?? false);
   const [reason, setReason] = useState(rule?.reason ?? "");
   const [custom, setCustom] = useState(rule?.maxOverride != null);
@@ -328,6 +326,7 @@ function WeekRuleSheet({
         notify(blocked ? "Semana bloqueada" : custom ? "Máximo guardado" : "Semana normal");
         onClose();
         router.refresh();
+        refresh();
       } else notify(r.error, "error");
     });
 
@@ -407,6 +406,7 @@ function WeekRuleSheet({
                   notify("Semana normal otra vez");
                   onClose();
                   router.refresh();
+                  refresh();
                 } else notify(r.error, "error");
               })
             }
@@ -434,6 +434,7 @@ function Conflicts({
   onPerson: (id: string, name: string) => void;
 }) {
   const router = useRouter();
+  const { refresh } = useVacationNews();
   const [pending, start] = useTransition();
   const [confirmApply, setConfirmApply] = useState(false);
   const act = (fn: () => Promise<{ ok: boolean; error?: string; changed?: number }>, msg: (n: number) => string) =>
@@ -442,6 +443,7 @@ function Conflicts({
       if (r.ok) {
         notify(msg(r.changed ?? 0));
         router.refresh();
+        refresh();
       } else notify(r.error ?? "No se pudo guardar.", "error");
     });
 
@@ -552,22 +554,27 @@ function PersonSheet({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const { refresh } = useVacationNews();
   const [detail, setDetail] = useState<{ id: string; data: VacationPersonDetail | null; error: string | null } | null>(null);
   const [reload, setReload] = useState(0);
   const [text, setText] = useState("");
   const [askChange, setAskChange] = useState(true);
   const [pending, start] = useTransition();
   const id = person?.id ?? null;
+  const { news } = useVacationNews();
+  const request = useRef(0);
+  const pendingIds = news?.items.find(i => i.employeeId === id)?.ids.slice().sort().join(",") ?? "";
   useEffect(() => {
-    if (!id) return;
-    let alive = true;
-    getVacationPerson({ employeeId: id, year })
-      .then((r) => alive && setDetail({ id, data: r.ok ? r : null, error: r.ok ? null : r.error }))
-      .catch(() => alive && setDetail({ id, data: null, error: "No se pudo cargar." }));
-    return () => {
-      alive = false;
-    };
-  }, [id, year, reload]);
+    if (!id || !person?.open) return;
+    const counter = request;
+    const n = ++counter.current;
+    getVacationPerson({ employeeId: id, year }).then(r => {
+      if (n !== request.current) return;
+      setDetail({ id, data: r.ok ? r : null, error: r.ok ? null : r.error });
+      if (r.ok) { refresh(); if (pendingIds) router.refresh(); }
+    }).catch(() => { if (n === request.current) setDetail({ id, data: null, error: "No se pudo cargar." }); });
+    return () => { ++counter.current; };
+  }, [id, person?.open, year, reload, pendingIds, refresh, router]);
   const d = detail?.id === id ? detail : null;
   const periods = d?.data?.periods ?? [];
   const clashing = periods.filter((p) => conflictPeriodIds.includes(p.id) && p.status !== "APPLIED").map((p) => p.id);
@@ -577,6 +584,7 @@ function PersonSheet({
     notify(msg);
     setReload((n) => n + 1);
     router.refresh();
+    refresh();
   };
   const status = (periodId: string, s: "OK" | "REVIEW" | "SENT") =>
     start(async () => {
@@ -723,7 +731,7 @@ function PersonSheet({
             <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted">Chat con {firstName}</h3>
             {(d.data?.messages ?? []).length === 0 && <p className="text-[14px] text-muted">Todavía no os habéis escrito.</p>}
             {(d.data?.messages ?? []).map((m) => (
-              <div
+              m.kind !== "TEXT" ? <p key={m.id} className="text-center text-[12px] text-muted">{m.kind === "PENDING" ? "Pendiente de revisar (aviso)" : `${m.at} · ${m.text}`}</p> : <div
                 key={m.id}
                 className={cn(
                   "max-w-[85%] rounded-2xl px-3 py-2 text-[15px]",

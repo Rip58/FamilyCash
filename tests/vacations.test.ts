@@ -241,3 +241,45 @@ describe("enviar sin firma y firmar al final", () => {
     expect(needsSignature([], null)).toBe(false);
   });
 });
+
+import { monthDays, vacationGrid, vacationYearSummary } from "@/lib/vacations";
+
+describe("vistas de mes y año", () => {
+  const departments = [
+    { id: "a", name: "Droguería", color: null, secondary: false },
+    { id: "b", name: "Drogal", color: null, secondary: false },
+    { id: "s", name: "Comodín", color: null, secondary: true },
+  ];
+  const employees = [
+    { id: "1", name: "Uno", departmentId: "a" }, { id: "2", name: "Dos", departmentId: "a" },
+    { id: "3", name: "Tres", departmentId: "b" }, { id: "4", name: "Cuatro", departmentId: "b" },
+    { id: "5", name: "Cinco", departmentId: "s" },
+  ];
+  const periods = employees.map((e) => ({ id: e.id, employeeId: e.id, start: "2027-07-05", end: "2027-07-16", status: "SENT" }));
+  const campaign = { defaultMax: 1, departmentMax: {} };
+  const weeks = [{ weekStart: "2027-07-12", blocked: true, reason: "Inventario", maxOverride: 2 }];
+  it("genera meses y aplica el máximo de cada semana, contando fechas únicas", () => {
+    expect(monthDays(2027, 1)).toHaveLength(28);
+    expect(monthDays(2027, 6)).toHaveLength(31);
+    const g = vacationGrid({ days: monthDays(2027, 6), employees, departments, periods, campaign, weekRule: (m) => weeks.find((w) => w.weekStart === m) ?? null });
+    expect(g.groups[0]!.maxByDay[4]).toBe(1);
+    expect(g.groups[0]!.maxByDay[11]).toBe(2);
+    expect(g.groups[0]!.rows[0]!.periodIds[4]).toBe("1");
+    expect(g.overDays).toBe(5);
+  });
+  it("resume picos, personas, reglas, abreviaturas y semanas en los extremos del año", () => {
+    const s = vacationYearSummary({ year: 2027, employees, departments, periods, campaign, weeks });
+    const over = s.rows.find((r) => r.monday === "2027-07-05")!;
+    const full = s.rows.find((r) => r.monday === "2027-07-12")!;
+    expect(over.label).toBe("5–11 jul");
+    expect(s.rows.find((r) => r.monday === "2027-06-28")!.label).toBe("28 jun – 4 jul");
+    expect(over.cells[0]).toEqual({ peak: 2, max: 1, level: "over" });
+    expect(over.people).toBe(5);
+    expect(full).toMatchObject({ blocked: true, reason: "Inventario" });
+    expect(full.cells[0]).toEqual({ peak: 2, max: 2, level: "full" });
+    expect(s.overWeeks).toBe(1);
+    expect(new Set(s.departments.map((d) => d.short)).size).toBe(s.departments.length);
+    expect(s.rows[0]!.monthIndex).toBe(0);
+    expect(s.rows.at(-1)!.monthIndex).toBe(11);
+  });
+});

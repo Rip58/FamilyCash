@@ -406,6 +406,7 @@ model VacationMessage {                     // chat de vacaciones entre el encar
   employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   year       Int
   fromOwner  Boolean                        // true = lo escribe el encargado; false = el empleado
+  kind       String   @default("TEXT")     // TEXT | SUBMIT | PENDING
   text       String
   seen       Boolean  @default(false)       // lo ha visto quien lo recibe
   createdAt  DateTime @default(now())

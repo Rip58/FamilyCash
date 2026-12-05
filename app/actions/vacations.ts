@@ -9,6 +9,8 @@ import { authorizeVacation } from "@/lib/vacation-server";
 import { getVacationCampaign, getVacationExtraDaysMap, getVacationExtraHistory, getVacationWeeks } from "@/lib/vacation-queries";
 import {
   MAX_MESSAGE_TEXT,
+  submissionSummary,
+  buildVacationNews,
   MAX_SIGNATURE_LENGTH,
   VACATION_YEAR,
   checkVacations,
@@ -177,6 +179,20 @@ export async function submitVacations(input: z.input<typeof submitSchema>): Prom
     ...(plan.remove.length ? [db.vacationPeriod.deleteMany({ where: { id: { in: plan.remove }, employeeId: employee.id } })] : []),
     ...(plan.cancel.length ? [db.vacationPeriod.updateMany({ where: { id: { in: plan.cancel }, employeeId: employee.id }, data: { status: "CANCEL" } })] : []),
     ...(plan.restore.length ? [db.vacationPeriod.updateMany({ where: { id: { in: plan.restore }, employeeId: employee.id }, data: { status: "APPLIED" } })] : []),
+    db.vacationMessage.create({
+      data: {
+        employeeId: employee.id,
+        year,
+        fromOwner: false,
+        kind: "SUBMIT",
+        text: submissionSummary({
+          created: plan.create,
+          removed: stored.filter((r) => plan.remove.includes(r.id)),
+          cancel: stored.filter((r) => plan.cancel.includes(r.id)),
+          restore: stored.filter((r) => plan.restore.includes(r.id)),
+        }),
+      },
+    }),
     ...plan.create.map((r) => db.vacationPeriod.create({ data: { employeeId: employee.id, year, start: toDbDate(r.start), end: toDbDate(r.end) } })),
   ]);
   revalidatePath("/vacaciones");
@@ -216,7 +232,7 @@ export async function signVacations(input: z.input<typeof signSchema>): Promise<
 export type VacationPersonDetail = {
   ok: true;
   periods: { id: string; start: string; end: string; status: string }[];
-  messages: { id: string; fromOwner: boolean; text: string; at: string }[];
+  messages: { id: string; fromOwner: boolean; kind: string; text: string; at: string }[];
   signature: string | null;
   signedAt: string | null;
   /** Fechas de la última firma. */
@@ -243,12 +259,12 @@ export async function getVacationPerson(input: { employeeId: string; year: numbe
   ]);
   // Abrir su ficha de vacaciones = has leído lo que te escribió.
   if (messages.some((m) => !m.fromOwner && !m.seen)) {
-    await db.vacationMessage.updateMany({ where: { employeeId, year, fromOwner: false, seen: false }, data: { seen: true } });
+    await db.vacationMessage.updateMany({ where: { id: { in: messages.filter(m => !m.fromOwner && !m.seen).map(m => m.id) } }, data: { seen: true } });
   }
   return {
     ok: true,
     periods: periods.map((x) => ({ id: x.id, start: fromDbDate(x.start), end: fromDbDate(x.end), status: x.status })),
-    messages: messages.map((m) => ({ id: m.id, fromOwner: m.fromOwner, text: m.text, at: formatStamp(m.createdAt) })),
+    messages: messages.map((m) => ({ id: m.id, fromOwner: m.fromOwner, kind: m.kind, text: m.text, at: formatStamp(m.createdAt) })),
     signature: last?.signature ?? null,
     signedAt: last ? formatStamp(last.signedAt) : null,
     signedRanges: last ? parseSignedRanges(last.periods) : [],
@@ -468,4 +484,18 @@ export async function getSignedSheets(input: { year: number; employeeId?: string
     };
   });
   return { ok: true, rows };
+}
+
+export async function getVacationNews() {
+  await requireOwner();
+  const campaign = await getVacationCampaign();
+  if (!campaign) return { items: [], total: 0, ids: [] };
+  const [employees, messages] = await Promise.all([
+    getEmployees(),
+    db.vacationMessage.findMany({
+      where: { year: campaign.year, fromOwner: false, seen: false },
+      select: { id: true, employeeId: true, kind: true, text: true, createdAt: true },
+    }),
+  ]);
+  return buildVacationNews({ employees, messages: messages.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })) });
 }

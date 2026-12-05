@@ -19,8 +19,8 @@ export function backupName(date: string): string {
 export function isBackupName(name: string): boolean {
   return BACKUP_NAME_RE.test(name);
 }
-/** 2: notas unificadas (NightNote + NightNotePhoto). Las copias 1 se convierten al restaurar (`upgradeV1`). */
-export const BACKUP_VERSION = 2;
+/** 2: notas unificadas (`upgradeV1`); 3: avisos de vacaciones (`upgradeV2`). */
+export const BACKUP_VERSION = 3;
 
 export const BACKUP_TABLES = [
   "settings",
@@ -115,6 +115,7 @@ export function parseBackup(data: unknown): BackupFile {
   if ((b.version ?? 0) > BACKUP_VERSION) throw new Error(`Copia de una versión más nueva (${b.version}).`);
   const tables = b.tables as Partial<Record<BackupTable, unknown>>;
   if ((b.version ?? 1) < 2) upgradeV1(tables as Record<string, unknown>);
+  if ((b.version ?? 1) < 3) upgradeV2(tables as Record<string, unknown>);
   for (const t of BACKUP_TABLES) {
     // Copias anteriores a una tabla nueva: esa tabla se restaura vacía.
     if (tables[t] === undefined) tables[t] = [];
@@ -278,3 +279,31 @@ function withoutKey(r: Row, key: string): Row {
   return rest;
 }
 
+/** Convierte copias anteriores a los avisos de vacaciones. */
+export function upgradeV2(tables: Record<string, unknown>): void {
+  if (tables.vacationMessage !== undefined && !Array.isArray(tables.vacationMessage)) return;
+  const messages = Array.isArray(tables.vacationMessage) ? (tables.vacationMessage as Row[]) : [];
+  tables.vacationMessage = messages;
+  for (const m of messages) if (!("kind" in m)) m.kind = "TEXT";
+  const periods = Array.isArray(tables.vacationPeriod) ? (tables.vacationPeriod as Row[]) : [];
+  const employees = Array.isArray(tables.employee) ? (tables.employee as Row[]) : [];
+  const active = new Set(employees.filter((e) => e.active !== false).map((e) => e.id));
+  for (const p of periods) {
+    if (!active.has(p.employeeId) || !["SENT", "CANCEL"].includes(String(p.status))) continue;
+    const existing = messages.find((m) => m.employeeId === p.employeeId && m.year === p.year && m.kind === "PENDING");
+    if (existing) {
+      if (String(p.updatedAt) > String(existing.createdAt)) existing.createdAt = p.updatedAt;
+      continue;
+    }
+    messages.push({
+      id: crypto.randomUUID(),
+      employeeId: p.employeeId,
+      year: p.year,
+      fromOwner: false,
+      kind: "PENDING",
+      text: "Tenía vacaciones pendientes de revisar.",
+      seen: false,
+      createdAt: p.updatedAt,
+    });
+  }
+}

@@ -7,6 +7,8 @@ import { Icon } from "@/components/ui/icons";
 import { notify } from "@/components/ui/toast";
 import { describeReminder, type ReminderView } from "@/lib/reminders";
 
+import { claimAutoSheet, releaseAutoSheet } from "@/lib/auto-sheet";
+
 type Due = { reminder: ReminderView; occurrence: string };
 
 const CHECK_EVERY_MS = 5 * 60_000;
@@ -18,13 +20,23 @@ const CHECK_EVERY_MS = 5 * 60_000;
 export function ReminderAlert() {
   const [due, setDue] = useState<Due[]>([]);
   const [open, setOpen] = useState(false);
+  const [retry, setRetry] = useState(false);
   const [pending, start] = useTransition();
 
   const check = useCallback(async () => {
     try {
       const list = await getDueReminders();
       setDue(list);
-      if (list.length > 0) setOpen(true);
+      if (list.length > 0) {
+        if (claimAutoSheet("reminder")) {
+          setRetry(false);
+          setOpen(true);
+        } else {
+          setRetry(true);
+        }
+      } else {
+        setRetry(false);
+      }
     } catch {
       // Sin conexión: ya se mirará la próxima vez.
     }
@@ -46,6 +58,25 @@ export function ReminderAlert() {
     };
   }, [check]);
 
+  useEffect(() => {
+    if (!retry) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && claimAutoSheet("reminder")) {
+        setRetry(false);
+        setOpen(true);
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [retry]);
+
+  useEffect(() => () => releaseAutoSheet("reminder"), []);
+
+  function close() {
+    releaseAutoSheet("reminder");
+    setRetry(false);
+    setOpen(false);
+  }
+
   function finish(id: string, action: () => Promise<{ ok: boolean }>, message: string) {
     start(async () => {
       const r = await action().catch(() => ({ ok: false }));
@@ -56,12 +87,12 @@ export function ReminderAlert() {
       notify(message);
       const rest = due.filter((d) => d.reminder.id !== id);
       setDue(rest);
-      if (rest.length === 0) setOpen(false);
+      if (rest.length === 0) close();
     });
   }
 
   return (
-    <BottomSheet open={open && due.length > 0} onClose={() => setOpen(false)} title="Recordatorio">
+    <BottomSheet open={open && due.length > 0} onClose={close} title="Recordatorio">
       <ul className="flex flex-col gap-3 pb-2">
         {due.map(({ reminder: r, occurrence }) => (
           <li key={r.id} className="flex flex-col gap-3 rounded-card bg-surface-2 p-4">

@@ -29,3 +29,7 @@ export function lockAppScroll(): () => void {
     apply();
   };
 }
+
+export function isAppScrollLocked(): boolean {
+  return locks > 0;
+}

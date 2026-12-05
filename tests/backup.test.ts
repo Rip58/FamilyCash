@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BACKUP_TABLES, backupName, isBackupName, parseBackup } from "@/lib/backup";
+import { BACKUP_TABLES, backupName, isBackupName, parseBackup, upgradeV2 } from "@/lib/backup";
 
 describe("copia de seguridad", () => {
   it("incluye todas las tablas del esquema (si añades un modelo, añádelo a BACKUP_TABLES)", () => {
@@ -82,4 +82,23 @@ describe("nombres de las copias automáticas", () => {
     expect(isBackupName("reports/a.webp")).toBe(false);
     expect(isBackupName("familycash-2026-10-10.json")).toBe(false);
   });
+});
+
+describe("copias anteriores a avisos de vacaciones", () => {
+  it.each([true, false])("convierte mensajes y genera un único aviso (mensajes: %s)", (withMessages) => {
+    const tables: Record<string, unknown[]> = Object.fromEntries(BACKUP_TABLES.map(t => [t, []]));
+    tables.employee = [{ id: "e", active: true }];
+    tables.vacationPeriod = [{ employeeId: "e", year: 2027, status: "SENT", updatedAt: "2027-01-01" }, { employeeId: "e", year: 2027, status: "CANCEL", updatedAt: "2027-01-02" }];
+    tables.vacationMessage = withMessages ? [{ id: "m", employeeId: "e", year: 2027, text: "hola" }] : [];
+    const rows = parseBackup({ format: "familycash-backup", version: 2, tables }).tables.vacationMessage as Record<string, unknown>[];
+    expect(rows.filter(m => m.kind === "PENDING")).toHaveLength(1);
+    expect(rows.find(m => m.kind === "PENDING")).toMatchObject({ seen: false, createdAt: "2027-01-02" });
+    if (withMessages) expect(rows.find(m => m.id === "m")?.kind).toBe("TEXT");
+  });
+});
+
+it("no duplica un aviso pendiente ya presente", () => {
+  const tables = { employee: [{ id: "e", active: true }], vacationPeriod: [{ employeeId: "e", year: 2027, status: "SENT", updatedAt: "2027-01-02" }], vacationMessage: [{ id: "p", employeeId: "e", year: 2027, kind: "PENDING", createdAt: "2027-01-01" }] };
+  upgradeV2(tables);
+  expect(tables.vacationMessage).toHaveLength(1);
 });

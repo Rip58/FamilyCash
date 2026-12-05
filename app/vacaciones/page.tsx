@@ -20,7 +20,7 @@ export default async function Page() {
     getVacationWeeks(campaign.year),
     db.vacationPeriod.findMany({ where: { employeeId: employee.id, year: campaign.year }, orderBy: { start: "asc" } }),
     db.vacationSubmission.findFirst({ where: { employeeId: employee.id, year: campaign.year }, orderBy: { signedAt: "desc" }, select: { signedAt: true, periods: true } }),
-    db.vacationMessage.findMany({ where: { employeeId: employee.id, year: campaign.year }, orderBy: { createdAt: "asc" } }),
+    db.vacationMessage.findMany({ where: { employeeId: employee.id, year: campaign.year, kind: { not: "PENDING" } }, orderBy: { createdAt: "asc" } }),
     getVacationExtraHistory(employee.id, campaign.year),
   ]);
   return (
@@ -40,7 +40,7 @@ export default async function Page() {
         periods.map((p) => ({ start: fromDbDate(p.start), end: fromDbDate(p.end), status: p.status })),
         last ? parseSignedRanges(last.periods) : null,
       )}
-      messages={messages.map((m) => ({ id: m.id, fromOwner: m.fromOwner, text: m.text, at: formatStamp(m.createdAt) }))}
+      messages={messages.map((m) => ({ id: m.id, fromOwner: m.fromOwner, kind: m.kind, text: m.text, at: formatStamp(m.createdAt) }))}
       unseen={messages.filter((m) => m.fromOwner && !m.seen).length}
     />
   );

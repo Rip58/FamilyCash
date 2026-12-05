@@ -1,5 +1,6 @@
 "use client";
 
+import { useVacationNews } from "@/components/vacations/VacationNews";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
@@ -43,6 +44,7 @@ export function WeekShell({
   daysView: ReactNode;
 }) {
   const router = useRouter();
+  const { news } = useVacationNews();
   const [view, setView] = useState<WeekViewMode>(initialView ?? "dias");
   const [menu, setMenu] = useState<{ open: boolean; confirm: Kind | null; message: string | null }>({
     open: false,
@@ -194,8 +196,9 @@ export function WeekShell({
             { value: "personas", label: "Personas" },
           ]}
         />
-        <Link href={`/semana/vacaciones?semana=${weekStart}`} aria-label="Vacaciones" className={iconBtn}>
+        <Link href={`/semana/vacaciones?semana=${weekStart}`} aria-label={news?.total ? `Vacaciones (${news.total} nuevas)` : "Vacaciones"} className={cn(iconBtn, "relative")}>
           <Icon name="calendar" className="h-5 w-5" />
+          {!!news?.total && <span className="absolute right-0 top-0 h-4 min-w-4 rounded-full bg-danger px-1 text-center text-[10px] font-semibold leading-4 text-white">{news.total}</span>}
         </Link>
         <Link
           href={`/semana/importar?semana=${weekStart}`}

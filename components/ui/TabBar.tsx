@@ -3,6 +3,7 @@
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
+import { useVacationNews } from "@/components/vacations/VacationNews";
 import { cn } from "./cn";
 
 const iconProps = {
@@ -104,6 +105,7 @@ function TabIcon({ children }: { children: ReactNode }) {
 
 export function TabBar() {
   const pathname = usePathname();
+  const { news } = useVacationNews();
   useRefreshOnReturn();
   return (
     <nav
@@ -120,13 +122,14 @@ export function TabBar() {
                 href={t.href}
                 // Precarga la página COMPLETA (con datos) en segundo plano: al tocar la pestaña sale al instante.
                 prefetch={true}
+                aria-label={t.href === "/semana" && news?.total ? `Semana, ${news.total} avisos de vacaciones` : undefined}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors duration-150",
                   active ? "text-accent" : "text-muted",
                 )}
               >
-                <TabIcon>{t.icon}</TabIcon>
+                <span className="relative"><TabIcon>{t.icon}</TabIcon>{t.href === "/semana" && !!news?.total && <span className="absolute -right-2 -top-1 h-4 min-w-4 rounded-full bg-danger px-1 text-center text-[10px] font-semibold leading-4 text-white">{news.total}</span>}</span>
                 {t.label}
               </Link>
             </li>

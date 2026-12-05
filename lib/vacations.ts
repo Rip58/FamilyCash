@@ -201,6 +201,7 @@ export interface VacGridDepartment {
 export interface VacGridPeriod extends VacationRange {
   employeeId: string;
   status: string;
+  id?: string;
 }
 export type VacCell = VacationDayKind | null;
 export interface VacGridRow {
@@ -210,6 +211,7 @@ export interface VacGridRow {
   cells: VacCell[];
   /** Estado de la petición de cada día (o null). */
   statuses: (string | null)[];
+  periodIds: (string | null)[];
   work: number;
   fiesta: number;
 }
@@ -219,6 +221,7 @@ export interface VacGridGroup {
   color: string | null;
   /** Máximo a la vez esta semana (null = no cuenta: comodín, palets). */
   max: number | null;
+  maxByDay: (number | null)[];
   /** De vacaciones cada día (solo días que descuentan: su fiesta la libraría igual). */
   counts: number[];
   over: boolean[];
@@ -226,19 +229,19 @@ export interface VacGridGroup {
 }
 
 /** Una semana de vacaciones de toda la plantilla, por departamentos, con el máximo y lo que se pasa. */
-export function vacationWeekGrid(args: {
-  monday: DateStr;
+export function vacationGrid(args: {
+  days: DateStr[];
   employees: VacGridEmployee[];
   departments: VacGridDepartment[];
   periods: VacGridPeriod[];
   campaign: Pick<VacationCampaignView, "defaultMax" | "departmentMax">;
-  week: Pick<VacationWeekView, "maxOverride"> | null;
+  weekRule: (monday: DateStr) => Pick<VacationWeekView, "maxOverride"> | null;
 }): { days: DateStr[]; groups: VacGridGroup[]; overDays: number } {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(args.monday, i));
-  const byEmployee = new Map<string, Map<DateStr, { kind: VacationDayKind; status: string }>>();
+  const { days } = args;
+  const byEmployee = new Map<string, Map<DateStr, { kind: VacationDayKind; status: string; id: string | null }>>();
   for (const p of args.periods) {
     const m = byEmployee.get(p.employeeId) ?? new Map();
-    for (const d of vacationSpan(p).days) if (d.date >= days[0]! && d.date <= days[6]!) m.set(d.date, { kind: d.kind, status: p.status });
+    for (const d of vacationSpan(p).days) if (d.date >= days[0]! && d.date <= days.at(-1)!) m.set(d.date, { kind: d.kind, status: p.status, id: p.id ?? null });
     byEmployee.set(p.employeeId, m);
   }
   const known = new Set(args.departments.map((d) => d.id));
@@ -258,23 +261,107 @@ export function vacationWeekGrid(args: {
         alias: e.alias,
         cells,
         statuses: days.map((d) => m?.get(d)?.status ?? null),
+        periodIds: days.map((d) => m?.get(d)?.id ?? null),
         work: cells.filter((c) => c === "work").length,
         fiesta: cells.filter((c) => c === "fiesta").length,
       };
     });
-    const max = dept?.secondary ? null : maxAtOnce(args.campaign, dept?.id ?? null, args.week);
+    const maxByDay = days.map((day) => dept?.secondary ? null : maxAtOnce(args.campaign, dept?.id ?? null, args.weekRule(weekStart(day))));
+    const max = maxByDay[0] ?? null;
     const counts = days.map((_, i) => rows.filter((r) => r.cells[i] === "work").length);
     groups.push({
       id: dept?.id ?? "none",
       name: dept?.name ?? "Sin departamento",
       color: dept?.color ?? "#64748b",
       max,
+      maxByDay,
       counts,
-      over: counts.map((c) => max !== null && c > max),
+      over: counts.map((c, i) => maxByDay[i] != null && c > maxByDay[i]!),
       rows,
     });
   }
-  return { days, groups, overDays: groups.reduce((n, g) => n + g.over.filter(Boolean).length, 0) };
+  return { days, groups, overDays: days.filter((_, i) => groups.some((g) => g.over[i])).length };
+}
+
+/** Conserva la interfaz de la vista semanal. */
+export function vacationWeekGrid(args: {
+  monday: DateStr;
+  employees: VacGridEmployee[];
+  departments: VacGridDepartment[];
+  periods: VacGridPeriod[];
+  campaign: Pick<VacationCampaignView, "defaultMax" | "departmentMax">;
+  week: Pick<VacationWeekView, "maxOverride"> | null;
+}) {
+  return vacationGrid({
+    ...args,
+    days: Array.from({ length: 7 }, (_, i) => addDays(args.monday, i)),
+    weekRule: () => args.week,
+  });
+}
+
+export function monthDays(year: number, month0: number): DateStr[] {
+  const first = `${year}-${String(month0 + 1).padStart(2, "0")}-01`;
+  const length = new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
+  return Array.from({ length }, (_, i) => addDays(first, i));
+}
+
+export function vacationYearSummary(args: {
+  year: number;
+  employees: VacGridEmployee[];
+  departments: VacGridDepartment[];
+  periods: VacGridPeriod[];
+  campaign: Pick<VacationCampaignView, "defaultMax" | "departmentMax">;
+  weeks: VacationWeekView[];
+}) {
+  const rules = new Map(args.weeks.map((w) => [w.weekStart, w]));
+  const days = yearWeeks(args.year).flatMap((m) => Array.from({ length: 7 }, (_, i) => addDays(m, i)));
+  const grid = vacationGrid({ ...args, days, weekRule: (m) => rules.get(m) ?? null });
+  const groups = grid.groups.filter((g) => g.max !== null);
+  const used = new Set<string>();
+  const departments = groups.map((g) => {
+    const name = g.id === "none" ? "Sin dep." : g.name;
+    let n = 4;
+    let short = name.slice(0, n);
+    while (used.has(short.toLocaleLowerCase("es")) && n < name.length) short = name.slice(0, ++n);
+    let suffix = 2;
+    const base = short;
+    while (used.has(short.toLocaleLowerCase("es"))) short = `${base}${suffix++}`;
+    used.add(short.toLocaleLowerCase("es"));
+    return { id: g.id, name: g.name, short, color: g.color };
+  });
+  const rows = yearWeeks(args.year).map((monday, index) => {
+    const rule = rules.get(monday);
+    const thursday = addDays(monday, 3);
+    const sunday = addDays(monday, 6);
+    const monthIndex = monday < `${args.year}-01-01`
+      ? 0
+      : sunday > `${args.year}-12-31` ? 11 : Number(thursday.slice(5, 7)) - 1;
+    const label = monday.slice(0, 7) === sunday.slice(0, 7)
+      ? `${Number(monday.slice(8))}–${formatDayMonth(sunday)}`
+      : `${formatDayMonth(monday)} – ${formatDayMonth(sunday)}`;
+    const cells = groups.map((g) => {
+      const peak = Math.max(...g.counts.slice(index * 7, index * 7 + 7));
+      const max = g.maxByDay[index * 7] ?? null;
+      const level: "none" | "ok" | "full" | "over" = !peak
+        ? "none"
+        : max === null || peak < max ? "ok" : peak === max ? "full" : "over";
+      return { peak, max, level };
+    });
+    return {
+      monday,
+      label,
+      week: isoWeekNumber(monday),
+      monthIndex,
+      blocked: !!rule?.blocked,
+      reason: rule?.reason ?? null,
+      cells,
+      people: grid.groups.reduce(
+        (n, g) => n + g.rows.filter((r) => r.cells.slice(index * 7, index * 7 + 7).some(Boolean)).length,
+        0,
+      ),
+    };
+  });
+  return { departments, rows, overWeeks: rows.filter((r) => r.cells.some((c) => c.level === "over")).length };
 }
 
 /** Lunes de las semanas que tocan el año (la primera puede empezar en diciembre del anterior). */
@@ -482,4 +569,58 @@ export function parseSignedRanges(v: unknown): VacationRange[] {
       ? [{ start: (x as VacationRange).start, end: (x as VacationRange).end }]
       : [],
   );
+}
+
+/** Resume los cambios enviados para guardarlos en el chat. */
+export function submissionSummary(input: {
+  created: VacationRange[];
+  removed: VacationRange[];
+  cancel: VacationRange[];
+  restore: VacationRange[];
+}): string {
+  const sections: string[] = [];
+  if (input.created.length) {
+    const counted = input.created.reduce((n, r) => n + vacationSpan(r).counted, 0);
+    sections.push(`Ha enviado: ${input.created.map(rangeLabel).join(", ")} (descuenta ${counted})`);
+  }
+  for (const [label, ranges] of [
+    ["Quita", input.removed],
+    ["Pide quitar (ya en el planning)", input.cancel],
+    ["Vuelve a poner", input.restore],
+  ] as const) {
+    if (ranges.length) sections.push(`${label}: ${ranges.map(rangeLabel).join(", ")}`);
+  }
+  return (sections.join(". ") + ".").slice(0, MAX_MESSAGE_TEXT);
+}
+
+/** Agrupa los avisos sin leer por empleado activo. */
+export function buildVacationNews(input: {
+  employees: { id: string; name: string; active: boolean }[];
+  messages: { id: string; employeeId: string; kind: string; text: string; createdAt: string }[];
+}) {
+  const items = input.employees
+    .filter((e) => e.active)
+    .flatMap((e) => {
+      const messages = input.messages.filter((m) => m.employeeId === e.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (!messages.length) return [];
+      const last = messages.find((m) => m.kind === "TEXT")?.text ?? null;
+      return [{
+        employeeId: e.id,
+        name: e.name,
+        ids: messages.map((m) => m.id),
+        submits: messages.filter((m) => m.kind !== "TEXT").length,
+        messages: messages.filter((m) => m.kind === "TEXT").length,
+        lastMessage: last && last.length > 90 ? last.slice(0, 89) + "…" : last,
+        latest: messages[0]!.createdAt,
+      }];
+    })
+    .sort((a, b) => b.latest.localeCompare(a.latest));
+  const ids = input.messages.filter((m) => items.some((i) => i.employeeId === m.employeeId)).map((m) => m.id);
+  return { items, total: items.length, ids };
+}
+
+/** Abre la alerta solo si hay algún aviso que aún no se ha cerrado. */
+export function shouldOpenNews(ids: string[], dismissed: string[]): boolean {
+  const closed = new Set(dismissed);
+  return ids.some((id) => !closed.has(id));
 }
