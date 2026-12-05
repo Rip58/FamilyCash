@@ -5,6 +5,7 @@ import { type SignedSheetRow, getSignedSheets } from "@/app/actions/vacations";
 import { cn } from "@/components/ui/cn";
 import { notify } from "@/components/ui/toast";
 import { formatStamp } from "@/lib/dates";
+import { sharePdf } from "@/lib/share-file";
 import { renderVacationPdf } from "@/lib/vacation-pdf";
 import { countedDays, rangeLabel } from "@/lib/vacations";
 
@@ -14,24 +15,6 @@ const STATE_STYLE: Record<SignedSheetRow["state"], string> = {
   "En revisión": "bg-accent/12 text-accent",
   "Sin enviar": "bg-surface-2 text-muted",
 };
-
-/** Comparte o descarga un PDF (la hoja de compartir del móvil si la hay). */
-export async function sharePdf(pdf: Blob, name: string) {
-  const file = new File([pdf], name, { type: "application/pdf" });
-  if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return;
-    }
-  }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(file);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-}
 
 /** PDF de vacaciones firmadas: de todos (con resumen) o de una persona. */
 export async function makeVacationPdf(year: number, employeeId?: string): Promise<boolean> {

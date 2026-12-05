@@ -25,6 +25,8 @@ import { reorderProtocols } from "@/app/actions/protocols";
 import { cn } from "@/components/ui";
 import type { ProtocolStepView } from "@/lib/planogram-format";
 import { normalize, protocolPlainText } from "@/lib/protocol-markdown";
+import { GUIDES } from "@/lib/guides";
+import { GuideCards } from "./GuideCards";
 import { Highlight, ProtocolBody } from "./ProtocolBody";
 import { ProtocolSteps } from "./ProtocolSteps";
 import { ProtocolsHeader } from "./ProtocolTabs";
@@ -214,6 +216,10 @@ export function ProtocolList({ initial }: { initial: ProtocolItem[] }) {
     );
   }, [items, nq]);
 
+  const visibleGuides = GUIDES.filter(
+    (guide) => !nq || normalize(guide.title).includes(nq),
+  );
+
   const groups = useMemo(() => groupItems(visible), [visible]);
 
   function toggle(id: string) {
@@ -243,13 +249,13 @@ export function ProtocolList({ initial }: { initial: ProtocolItem[] }) {
   }
 
   const showEmptyAll = items.length === 0;
-  const showNoResults = !showEmptyAll && visible.length === 0;
+  const showNoResults = !!q && visible.length === 0 && visibleGuides.length === 0;
 
   return (
     <div className="pb-6">
       <ProtocolsHeader active="protocolos" />
 
-      {!showEmptyAll && (
+      {(!showEmptyAll || GUIDES.length > 0) && (
         <div className="mt-3 flex items-center gap-2">
           <div className="relative flex-1">
             <input
@@ -257,8 +263,8 @@ export function ProtocolList({ initial }: { initial: ProtocolItem[] }) {
               inputMode="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar protocolo…"
-              aria-label="Buscar protocolos"
+              placeholder="Buscar protocolos y guías…"
+              aria-label="Buscar protocolos y guías"
               className="min-h-11 w-full rounded-control bg-surface px-4 text-[16px] outline-none placeholder:text-muted focus:ring-2 focus:ring-accent"
             />
           </div>
@@ -284,7 +290,9 @@ export function ProtocolList({ initial }: { initial: ProtocolItem[] }) {
         </p>
       )}
 
-      {showEmptyAll && (
+      <GuideCards guides={visibleGuides} />
+
+      {showEmptyAll && !q && (
         <div className="mt-10 flex flex-col items-center gap-3 rounded-card bg-surface px-6 py-10 text-center">
           <span className="text-[40px]" aria-hidden="true">
             📖
@@ -301,7 +309,7 @@ export function ProtocolList({ initial }: { initial: ProtocolItem[] }) {
       )}
 
       {showNoResults && (
-        <p className="mt-8 text-center text-muted">Ningún protocolo coincide con “{q}”.</p>
+        <p className="mt-8 text-center text-muted">Ningún protocolo ni guía coincide con “{q}”.</p>
       )}
 
       <div className="mt-3 space-y-4">
