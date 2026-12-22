@@ -1,13 +1,13 @@
 /**
  * Acceso del compañero en el servidor: cookie `guest` (la pone `enterGuestPin` al acertar el PIN en /turno) y permisos
- * de las acciones de Hoy. El dueño (con sesión) puede todo; el compañero solo la noche en curso (`guestNight`, hasta las
+ * de las acciones de Hoy. El dueño (con sesión) puede todo; el compañero la noche en curso y las siete siguientes (`guestNight`, hasta las
  * 09:30) y mientras el acceso siga activo con el mismo PIN (cambiarlo o apagarlo en Ajustes lo invalida al momento).
  */
 import "server-only";
 import { cookies } from "next/headers";
 import { type DateStr, toDbDate } from "./dates";
 import { db } from "./db";
-import { guestNight, sameToken } from "./guest";
+import { guestCanEdit, guestNight, sameToken } from "./guest";
 import { Unauthorized, isOwner } from "./session";
 
 export const GUEST_COOKIE = "guest";
@@ -25,11 +25,11 @@ export async function guestNightNow(): Promise<DateStr | null> {
   return sameToken(token, await currentGuestToken()) ? guestNight(new Date()) : null;
 }
 
-/** Acciones de Hoy: el dueño siempre; el compañero solo si `date` es la noche en curso. Lanza si no. */
+/** Acciones de Hoy: el dueño siempre; el compañero solo en la noche en curso y las siete siguientes. Lanza si no. */
 export async function authorizeNight(date: DateStr): Promise<"owner" | "guest"> {
   if (await isOwner()) return "owner";
   const night = await guestNightNow();
-  if (night && night === date) return "guest";
+  if (night && guestCanEdit(night, date)) return "guest";
   throw new Unauthorized();
 }
 

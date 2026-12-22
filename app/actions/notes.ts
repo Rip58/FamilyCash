@@ -4,7 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fromDbDate, operationalToday, toDbDate } from "@/lib/dates";
-import { authorizeNight, logGuest } from "@/lib/guest-server";
+import { authorizeNight, authorizeOwnerOrGuest, logGuest } from "@/lib/guest-server";
 import { requireOwner } from "@/lib/session";
 import { db } from "@/lib/db";
 import { noteTypeToDb } from "@/lib/notes";
@@ -12,6 +12,7 @@ import { type SaveNoteInput, saveNoteSchema } from "@/lib/notes-schema";
 import { getSettings } from "@/lib/queries";
 import { purgeCutoff } from "@/lib/report-format";
 import { deleteStoredFiles } from "@/lib/storage";
+import { discardUnusedFiles } from "@/lib/discard-unused-files";
 import { MAX_PHOTOS_PER_NOTE } from "@/lib/upload-rules";
 
 export type NoteActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -29,12 +30,13 @@ function revalidate() {
 
 /** Fotos subidas de una nota que al final no se guarda: fuera del almacenamiento. */
 async function discardPhotos(input: unknown) {
+  await authorizeOwnerOrGuest();
   const photos = (input as { photos?: { pathname?: unknown }[] } | null)?.photos;
   if (!Array.isArray(photos)) return;
   const names = photos
     .map((x) => x?.pathname)
     .filter((n): n is string => typeof n === "string" && n.startsWith("reports/") && !n.includes(".."));
-  if (names.length) await deleteStoredFiles(names);
+  if (names.length) await discardUnusedFiles(names);
 }
 
 async function checkRefs(d: { employeeIds: string[]; departmentId: string | null; sectionId: string | null }) {

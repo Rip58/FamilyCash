@@ -1,8 +1,8 @@
 /**
- * Acceso del compañero (/turno + PIN): solo la noche en curso, editable hasta las 09:30 de la mañana siguiente.
+ * Acceso del compañero (/turno + PIN): siete noches a cada lado; anteriores solo lectura y futuras editables.
  * Puro (sin BD ni cookies): se usa en el servidor y en los tests.
  */
-import { type DateStr, addDays, madridParts } from "./dates";
+import { type DateStr, addDays, isDateStr, madridParts } from "./dates";
 
 /** Hasta qué hora de la mañana siguiente se puede tocar la noche. */
 export const GUEST_UNTIL = "09:30";
@@ -12,6 +12,22 @@ const UNTIL_MINUTES = 9 * 60 + 30;
 export function guestNight(now: Date): DateStr {
   const { date, hour, minute } = madridParts(now);
   return hour * 60 + minute < UNTIL_MINUTES ? addDays(date, -1) : date;
+}
+
+export const GUEST_RANGE_DAYS = 7;
+
+export function guestViewRange(night: DateStr) {
+  return { from: addDays(night, -GUEST_RANGE_DAYS), to: addDays(night, GUEST_RANGE_DAYS) };
+}
+export function guestCanView(night: DateStr, date: DateStr): boolean {
+  const { from, to } = guestViewRange(night);
+  return date >= from && date <= to;
+}
+export function guestCanEdit(night: DateStr, date: DateStr): boolean {
+  return date >= night && date <= guestViewRange(night).to;
+}
+export function guestNightParam(night: DateStr, raw: unknown): DateStr {
+  return typeof raw === "string" && isDateStr(raw) && guestCanView(night, raw) ? raw : night;
 }
 
 /** Segundos que quedan hasta las 09:30 (cuando caduca la cookie del enlace). */

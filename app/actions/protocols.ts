@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { removedPathnames, stepsSchema } from "@/lib/planograms";
-import { deleteStoredFiles } from "@/lib/storage";
+import { discardUnusedFiles } from "@/lib/discard-unused-files";
 import { requireOwner } from "@/lib/session";
 
 export interface ActionResult {
@@ -82,7 +82,7 @@ export async function updateProtocol(id: unknown, input: unknown): Promise<Actio
     before.map((b) => b.photoPathname),
     steps.map((st) => st.photo?.pathname ?? null),
   );
-  if (gone.length) await deleteStoredFiles(gone);
+  if (gone.length) await discardUnusedFiles(gone);
   revalidatePath("/protocolos");
   return { ok: true, id: pid.data };
 }
@@ -94,7 +94,7 @@ export async function deleteProtocol(id: unknown): Promise<ActionResult> {
   const steps = await db.protocolStep.findMany({ where: { protocolId: pid.data }, select: { photoPathname: true } });
   await db.protocol.deleteMany({ where: { id: pid.data } });
   const photos = steps.flatMap((st) => (st.photoPathname ? [st.photoPathname] : []));
-  if (photos.length) await deleteStoredFiles(photos);
+  if (photos.length) await discardUnusedFiles(photos);
   revalidatePath("/protocolos");
   return { ok: true };
 }

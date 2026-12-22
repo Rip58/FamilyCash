@@ -21,6 +21,7 @@ export function NoteList({
   defaults,
   showWho = true,
   compact,
+  readOnly = false,
 }: {
   notes: NoteView[];
   options: NoteOptions;
@@ -28,6 +29,7 @@ export function NoteList({
   showWho?: boolean;
   /** Texto en 2 líneas como mucho (Hoy). */
   compact?: boolean;
+  readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState<{ note: NoteView; open: boolean } | null>(null);
   if (notes.length === 0) return null;
@@ -59,6 +61,7 @@ export function NoteList({
                     note={n}
                     place={g.key.startsWith("dep:") || g.key === "general" ? null : n.departmentName}
                     compact={compact}
+                    readOnly={readOnly}
                     onEdit={() => setEditing({ note: n, open: true })}
                   />
                 ))}
@@ -69,31 +72,33 @@ export function NoteList({
       ) : (
         <ul className="divide-y divide-line">
           {notes.map((n) => (
-            <NoteRow key={n.id} note={n} place={n.departmentName} compact={compact} onEdit={() => setEditing({ note: n, open: true })} />
+            <NoteRow key={n.id} note={n} place={n.departmentName} compact={compact} readOnly={readOnly} onEdit={() => setEditing({ note: n, open: true })} />
           ))}
         </ul>
       )}
-      <NoteSheet
+      {!readOnly && <NoteSheet
         open={!!editing?.open}
         onClose={() => setEditing((e) => (e ? { ...e, open: false } : e))}
         note={editing?.note}
         defaults={defaults}
         options={options}
-      />
+      />}
     </>
   );
 }
 
-function NoteRow({ note, place, compact, onEdit }: { note: NoteView; place: string | null; compact?: boolean; onEdit: () => void }) {
+function NoteRow({ note, place, compact, readOnly, onEdit }: { note: NoteView; place: string | null; compact?: boolean; readOnly?: boolean; onEdit: () => void }) {
   const [viewer, setViewer] = useState<number | null>(null);
+  const NoteTag = readOnly ? "div" : "button";
   const meta = NOTE_TYPE_META[note.type];
   const task = note.type === "TASK";
   const tagged = note.type !== "NOTE" || !!place || !!note.sectionName || !!note.time || !!note.byGuest;
   return (
     <li className={cn("flex items-start gap-1", compact ? "py-0" : "py-0.5", task && !note.done && "-mx-2 rounded-control bg-warning/10 px-2")}>
-      {task && <TaskCheck id={note.id} done={note.done} label={note.text} />}
+      {task && !readOnly && <TaskCheck id={note.id} done={note.done} label={note.text} />}
+      {task && readOnly && <span className="pt-1 text-muted">{note.done ? "✓ Hecha" : "Pendiente"}</span>}
       <div className="min-w-0 flex-1">
-        <button type="button" onClick={onEdit} aria-label={`Editar: ${note.text}`} className="block w-full rounded-control py-1 text-left active:bg-surface-2">
+        <NoteTag onClick={readOnly ? undefined : onEdit} aria-label={readOnly ? undefined : `Editar: ${note.text}`} className="block w-full rounded-control py-1 text-left active:bg-surface-2">
           {tagged && (
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] leading-tight text-muted">
               {note.type !== "NOTE" && (
@@ -119,7 +124,7 @@ function NoteRow({ note, place, compact, onEdit }: { note: NoteView; place: stri
             {note.text}
           </span>
           <NoteSignature note={note} size={compact ? "sm" : "lg"} />
-        </button>
+        </NoteTag>
         {note.photos.length > 0 && (
           <>
             <PhotoThumbs photos={note.photos} onOpen={setViewer} label="Fotos de la nota" />

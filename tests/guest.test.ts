@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUEST_PIN_RE, afterWrongPin, guestNight, sameToken, secondsUntilGuestEnd } from "@/lib/guest";
+import { GUEST_PIN_RE, afterWrongPin, guestCanEdit, guestCanView, guestNightParam, guestViewRange, guestNight, sameToken, secondsUntilGuestEnd } from "@/lib/guest";
 
 // Octubre 2026: Madrid = UTC+2.
 const at = (iso: string) => new Date(iso);
@@ -37,5 +37,22 @@ describe("PIN del compañero", () => {
     expect(afterWrongPin(4, now).lockedUntil?.toISOString()).toBe("2026-10-15T20:15:00.000Z");
     expect(afterWrongPin(5, now).lockedUntil).toBeNull();
     expect(afterWrongPin(19, now).disable).toBe(true);
+  });
+});
+
+describe("rango de noches del compañero", () => {
+  const night = "2026-10-15";
+  it("limita la visualización a siete días a cada lado", () => {
+    expect(guestViewRange(night)).toEqual({ from: "2026-10-08", to: "2026-10-22" });
+    expect(["2026-10-07", "2026-10-08", "2026-10-22", "2026-10-23"].map((d) => guestCanView(night, d))).toEqual([false, true, true, false]);
+  });
+  it("solo permite editar desde la noche en curso hasta siete días después", () => {
+    expect(["2026-10-14", "2026-10-15", "2026-10-22", "2026-10-23"].map((d) => guestCanEdit(night, d))).toEqual([false, true, true, false]);
+  });
+  it("descarta parámetros inválidos o fuera de rango", () => {
+    expect(guestNightParam(night, "2026-10-08")).toBe("2026-10-08");
+    expect(guestNightParam(night, "2026-02-30")).toBe(night);
+    expect(guestNightParam(night, "2026-10-23")).toBe(night);
+    expect(guestNightParam(night, undefined)).toBe(night);
   });
 });

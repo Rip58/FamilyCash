@@ -3,13 +3,15 @@ import { NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { toDbDate } from "@/lib/dates";
 import { db } from "@/lib/db";
+import { guestViewRange } from "@/lib/guest";
 import { guestNightNow } from "@/lib/guest-server";
 import { readStoredFile } from "@/lib/storage";
 
 async function guestCanSee(pathname: string): Promise<boolean> {
   const night = await guestNightNow();
   if (!night) return false;
-  return !!(await db.nightNotePhoto.findFirst({ where: { pathname, note: { date: toDbDate(night) } }, select: { id: true } }));
+  const { from, to } = guestViewRange(night);
+  return !!(await db.nightNotePhoto.findFirst({ where: { pathname, note: { date: { gte: toDbDate(from), lte: toDbDate(to) } } }, select: { id: true } }));
 }
 
 export const dynamic = "force-dynamic";
@@ -24,7 +26,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ path: s
   const jar = await cookies();
   const { path } = await params;
   const pathname = path.join("/");
-  // El compañero (enlace sin contraseña) solo ve las fotos de las notas de la noche en curso.
+  // El compañero (enlace sin contraseña) solo ve las fotos de notas dentro del rango permitido.
   if (!(await verifySessionToken(jar.get(SESSION_COOKIE)?.value)) && !(await guestCanSee(pathname))) {
     return new NextResponse("No autorizado", { status: 401 });
   }

@@ -13,6 +13,7 @@ interface EmployeeRowProps {
   departments: Map<string, DepartmentLite>;
   shift: ShiftTimes;
   onOpen: () => void;
+  readOnly?: boolean;
   /** Muestra estado/motivo en vez de secciones (lista de ausentes). */
   showStatus?: boolean;
   /** Notas de esta noche sobre la persona (cuántas). */
@@ -30,7 +31,7 @@ const hit = "press flex h-[33px] w-11 shrink-0 items-center justify-center [touc
 const dot =
   "flex h-6 w-6 items-center justify-center rounded-full text-[13px] font-bold transition-colors duration-150 ease-out";
 
-export function EmployeeRow({ member, sectionNames, departments, shift, onOpen, showStatus, notes = 0, attendance, groupId = null, absence }: EmployeeRowProps) {
+export function EmployeeRow({ member, sectionNames, departments, shift, onOpen, showStatus, notes = 0, attendance, groupId = null, absence, readOnly = false }: EmployeeRowProps) {
   const { employee, day } = member;
   // ✓ verde: solo se anima cuando se valida ahora (no al cargar la página con gente ya validada).
   const [wasPresent, setWasPresent] = useState(day.present);
@@ -56,11 +57,11 @@ export function EmployeeRow({ member, sectionNames, departments, shift, onOpen, 
   const sections = day.segments.map((s) => segmentName(s, sectionNames));
 
   const name = employee.name;
+  const NameTag = readOnly ? "div" : "button";
   return (
     <div className="flex items-center">
-      <button
-        type="button"
-        onClick={onOpen}
+      <NameTag
+        onClick={readOnly ? undefined : onOpen}
         className="flex min-h-[33px] min-w-0 flex-1 select-none items-center gap-2 py-0.5 pl-3.5 pr-1 text-left [-webkit-touch-callout:none] active:bg-surface-2"
       >
         <span className="min-w-0 flex-1">
@@ -111,7 +112,8 @@ export function EmployeeRow({ member, sectionNames, departments, shift, onOpen, 
           </span>
         )}
         </span>
-      </button>
+      </NameTag>
+      {readOnly && day.present && <span className={`${dot} mr-3 bg-success text-white`} aria-label="Validado">✓</span>}
       {absence && (
         <span className="flex shrink-0 items-center pr-1.5">
           <button type="button" onClick={absence.onChange} aria-label={`No cuadra: cambiar lo de ${name}`} className={hit}>

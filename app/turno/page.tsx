@@ -1,10 +1,11 @@
+import Link from "next/link";
 import { DayView } from "@/components/day/DayView";
 import { ShareButton } from "@/components/report/ShareButton";
 import { GuestPinForm } from "@/components/day/GuestPinForm";
 import { getLoggedAbsences } from "@/lib/absence-log";
-import { addDays, formatDayLong, formatDayShort } from "@/lib/dates";
+import { addDays, formatDayLong } from "@/lib/dates";
 import { db } from "@/lib/db";
-import { GUEST_UNTIL, guestNight } from "@/lib/guest";
+import { GUEST_UNTIL, guestCanView, guestNight, guestNightParam } from "@/lib/guest";
 import { guestNightNow } from "@/lib/guest-server";
 import { getAisleLogs } from "@/lib/aisle-logs";
 import { getGroupCovers } from "@/lib/group-covers";
@@ -20,13 +21,16 @@ export const metadata = { title: "Turno de esta noche", robots: { index: false, 
 export const dynamic = "force-dynamic";
 
 /**
- * Hoy para el compañero (/turno + PIN de 4 dígitos): SOLO la noche en curso, editable hasta las 09:30 del día
- * siguiente. Sin navegación a otras noches ni pantallas; cada acción vuelve a comprobarlo en el servidor.
+ * Turno del compañero: siete noches a cada lado, con las anteriores en solo lectura.
  */
-export default async function Page() {
+const navBtn = "flex min-h-11 min-w-11 items-center justify-center rounded-full text-[28px] leading-none text-accent active:bg-surface-2";
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ noche?: string }> }) {
   const night = (await guestNightNow()) ?? ((await isOwner()) ? guestNight(new Date()) : null);
   if (!night) return <GuestPinForm />;
 
+  const date = guestNightParam(night, (await searchParams).noche);
+  const readOnly = date < night;
   const settings = await getSettings();
   const [employees, departments, statusTypes, sections, entries, notes, pendingDelays, groupCovers, loggedAbsences, aisleLogs] =
     await Promise.all([
@@ -34,39 +38,54 @@ export default async function Page() {
       getDepartments(),
       getStatusTypes(),
       getSections(),
-      getEntriesBetween(addDays(night, -7), addDays(night, 7)),
-      getNotes(night, night),
-      getPendingDelays(night),
-      getGroupCovers(night, night),
-      getLoggedAbsences(db, night, night),
-      settings.aislesEnabled ? getAisleLogs(night) : Promise.resolve({}),
+      getEntriesBetween(addDays(date, -7), addDays(date, 7)),
+      getNotes(date, date),
+      readOnly ? Promise.resolve({}) : getPendingDelays(date),
+      getGroupCovers(date, date),
+      getLoggedAbsences(db, date, date),
+      settings.aislesEnabled ? getAisleLogs(date) : Promise.resolve({}),
     ]);
 
   // El mismo informe que comparte el dueño desde Informe (solo de esta noche).
-  const roster = getDayRoster({ date: night, employees, entries, departments, statusTypes, groupCovers, loggedAbsences });
+  const roster = getDayRoster({ date, employees, entries, departments, statusTypes, groupCovers, loggedAbsences });
   const report = buildDayReport({ roster, shift: settings, sections, departments, notes, aisleLogs });
 
   return (
     <div className="pt-2">
-      <header className="relative mb-2 px-[52px] text-center">
-        <h1 className="text-[17px] font-semibold">
-          {formatDayLong(night)} · {settings.shiftStart}–{settings.shiftEnd}
-        </h1>
-        <p className="text-[12px] text-muted">
-          Puedes apuntar hasta el {formatDayShort(addDays(night, 1)).toLowerCase()} a las {GUEST_UNTIL}
-        </p>
-        {!report.isEmpty && (
-          <div className="absolute right-0 top-1/2 -translate-y-1/2">
-            <ShareButton {...dayShareProps(report, night)} />
-          </div>
-        )}
+      <header className="mb-2 flex items-center gap-1">
+        {guestCanView(night, addDays(date, -1)) ? (
+          <Link href={`/turno?noche=${addDays(date, -1)}`} aria-label="Día anterior" className={navBtn}>‹</Link>
+        ) : <span aria-disabled="true" aria-label="Día anterior" className={`${navBtn} opacity-30`}>‹</span>}
+        <div className="min-w-0 flex-1 text-center">
+          {date === night ? (
+            <>
+              <h1 className="truncate text-[17px] font-semibold">{formatDayLong(date)}</h1>
+              <p className="truncate text-[12px] text-muted">
+                Puedes apuntar hasta las {GUEST_UNTIL}
+              </p>
+            </>
+          ) : (
+            <Link href="/turno" aria-label={`${formatDayLong(date)}. Volver a hoy`} className="flex min-h-11 min-w-0 flex-col items-center justify-center">
+              <span className="block w-full truncate text-[17px] font-semibold">{formatDayLong(date)}</span>
+              <span className="block w-full truncate text-[12px]">
+                <span className="text-muted">{readOnly ? "Solo mirar" : "Puedes apuntar"} · </span>
+                <span className="font-medium text-accent">Volver a hoy</span>
+              </span>
+            </Link>
+          )}
+        </div>
+        {!report.isEmpty && <ShareButton {...dayShareProps(report, date)} />}
+        {guestCanView(night, addDays(date, 1)) ? (
+          <Link href={`/turno?noche=${addDays(date, 1)}`} aria-label="Día siguiente" className={navBtn}>›</Link>
+        ) : <span aria-disabled="true" aria-label="Día siguiente" className={`${navBtn} opacity-30`}>›</span>}
       </header>
       <DayView
         aislesEnabled={settings.aislesEnabled}
-        key={night}
+        key={date}
         guest
-        isToday
-        date={night}
+        isToday={date === night}
+        readOnly={readOnly}
+        date={date}
         shift={{ shiftStart: settings.shiftStart, shiftEnd: settings.shiftEnd }}
         employees={employees.map((e) => ({
           id: e.id,
@@ -86,7 +105,7 @@ export default async function Page() {
         sections={sections.filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, departmentId: s.departmentId, aisle: s.aisle }))}
         // De los días de alrededor (para las fiestas pegadas a vacaciones) solo hace falta el estado.
         entries={entries.map((e) =>
-          e.date === night
+          e.date === date
             ? e
             : { ...e, reason: null, arrivedAt: null, leftAt: null, timeReason: null, extraMinutes: null, extraNote: null, segments: [] },
         )}

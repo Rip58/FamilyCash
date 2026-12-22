@@ -12,7 +12,7 @@ import {
   updatePlanogramSchema,
 } from "@/lib/planograms";
 import { nextSortOrder, sortOrderUpdates } from "@/lib/settings-logic";
-import { deleteStoredFiles } from "@/lib/storage";
+import { discardUnusedFiles } from "@/lib/discard-unused-files";
 import { isSafePathname } from "@/lib/upload-rules";
 import { requireOwner } from "@/lib/session";
 
@@ -40,13 +40,13 @@ export async function createPlanogram(input: CreatePlanogramInput): Promise<Plan
     const photos = (input as { photos?: { pathname?: unknown }[] })?.photos;
     if (Array.isArray(photos)) {
       const names = photos.map((x) => x?.pathname).filter((n): n is string => typeof n === "string" && isSafePathname(n));
-      if (names.length) await deleteStoredFiles(names);
+      if (names.length) await discardUnusedFiles(names);
     }
     return fail(zodError(p.error));
   }
   const d = p.data;
   if (!(await locationExists(d.locationId))) {
-    await deleteStoredFiles(d.photos.map((x) => x.pathname));
+    await discardUnusedFiles(d.photos.map((x) => x.pathname));
     return fail("La ubicación ya no existe.");
   }
   try {
@@ -98,7 +98,7 @@ export async function deletePlanogram(rawId: string): Promise<PlanogramActionRes
   const row = await db.planogram.findUnique({ where: { id: p.data }, include: { photos: true } });
   if (!row) return fail("El lineal ya no existe.");
   await db.planogram.delete({ where: { id: row.id } });
-  await deleteStoredFiles(row.photos.map((x) => x.pathname));
+  await discardUnusedFiles(row.photos.map((x) => x.pathname));
   revalidate();
   return { ok: true };
 }

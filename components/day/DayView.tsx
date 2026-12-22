@@ -61,6 +61,7 @@ interface DayViewProps {
   notes: NoteView[];
   /** La fecha mostrada es la noche operativa actual. */
   isToday?: boolean;
+  readOnly?: boolean;
   /** Retrasos que aún deben recuperar (de noches anteriores), por empleado. */
   pendingDelays?: Record<string, PendingDelay[]>;
   /** Departamentos sin nadie que esta noche hace el «Grupo». */
@@ -96,6 +97,7 @@ export function DayView({
   entries,
   notes,
   isToday = false,
+  readOnly = false,
   pendingDelays = {},
   groupDepartmentIds = [],
   aisleLogs = {},
@@ -299,10 +301,12 @@ export function DayView({
     commit(employeeId, { kind: "attendance", present }, () => setAttendanceAction({ employeeId, date, present }));
 
   /** `groupId` = burbuja de departamento en la que se pinta (no repetir ese nombre en la fila). */
+  const MismatchTag = readOnly ? "div" : "button";
   const row = (m: RosterMember, groupId: string | null) => (
     <EmployeeRow
       key={m.employee.id}
       member={m}
+      readOnly={readOnly}
       groupId={groupId}
       sectionNames={sectionNames}
       departments={deptMap}
@@ -311,7 +315,7 @@ export function DayView({
       notes={notesBy.get(m.employee.id)?.length ?? 0}
       onOpen={() => openSheet(m.employee.id)}
       attendance={
-        m.day.isWorking
+        !readOnly && m.day.isWorking
           ? {
               // Por la noche solo se valida: el puesto se organiza antes con ⇄.
               onPresent: () => setPresent(m.employee.id, true),
@@ -322,7 +326,7 @@ export function DayView({
           : undefined
       }
       absence={
-        m.day.isWorking
+        readOnly || m.day.isWorking
           ? undefined
           : {
               onConfirm: () => setPresent(m.employee.id, true),
@@ -429,27 +433,27 @@ export function DayView({
         </p>
         <ActionMenu
           label="Opciones del día"
-          badge={closeHighlight || nightExtra !== 0}
+          badge={!readOnly && (closeHighlight || nightExtra !== 0)}
           items={[
-            { icon: "note", label: "Añadir nota o foto", onSelect: () => openNote(null) },
-            { icon: "signature", label: "Notificación a un empleado", onSelect: () => openNote(null, "NOTIFICATION") },
+            ...(!readOnly ? [{ icon: "note" as const, label: "Añadir nota o foto", onSelect: () => openNote(null) },
+            { icon: "signature" as const, label: "Notificación a un empleado", onSelect: () => openNote(null, "NOTIFICATION") }] : []),
             {
               icon: flat ? "group" : "list",
               label: flat ? "Agrupar por departamentos" : "Ver sin departamentos",
               onSelect: toggleFlat,
             },
-            ...(aislesEnabled ? [{
+            ...(!readOnly && aislesEnabled ? [{
               icon: "route" as const,
               label: "Control de pasillos",
               onSelect: () => setAisleSheet((s) => ({ open: true, n: s.n + 1 })),
             }] : []),
-            {
-              icon: "clockMoon",
+            ...(!readOnly ? [{
+              icon: "clockMoon" as const,
               label: "Cierre de turno",
               hint: nightExtra !== 0 ? formatOvertime(nightExtra, true) : undefined,
               highlight: closeHighlight,
               onSelect: () => setCloseSheet((s) => ({ open: true, n: s.n + 1 })),
-            },
+            }] : []),
           ]}
         />
       </div>
@@ -462,9 +466,8 @@ export function DayView({
           <ul className="divide-y divide-warning/25">
             {mismatches.map((m) => (
               <li key={m.employee.id} className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openSheet(m.employee.id)}
+                <MismatchTag
+                  onClick={readOnly ? undefined : () => openSheet(m.employee.id)}
                   className="flex min-h-11 min-w-0 flex-1 flex-col justify-center text-left"
                 >
                   <span className="truncate text-[15px] leading-tight">{m.employee.name}</span>
@@ -475,15 +478,15 @@ export function DayView({
                       {m.day.status.code === "WORK" ? "Ha venido" : m.day.status.label}
                     </span>
                   </span>
-                </button>
-                <button
+                </MismatchTag>
+                {!readOnly && <button
                   type="button"
                   onClick={() => opsFor(m.employee.id).setStatus(m.day.planned!.id)}
                   aria-label={`Dejar a ${m.employee.name} como el planning`}
                   className="min-h-11 shrink-0 px-2 text-[13px] font-semibold text-accent"
                 >
                   Como el planning
-                </button>
+                </button>}
               </li>
             ))}
           </ul>
@@ -517,7 +520,7 @@ export function DayView({
             Notas de la noche · {notes.length}
           </h2>
           <div className="px-3 pb-1">
-            <NoteList notes={notes} options={noteOptions} defaults={{ date }} compact />
+            <NoteList notes={notes} options={noteOptions} defaults={{ date }} compact readOnly={readOnly} />
           </div>
         </Card>
       )}
@@ -560,14 +563,14 @@ export function DayView({
                 {g.isEmpty ? (
                   <div className="flex items-center gap-2 px-3.5 py-1">
                     <p className="flex-1 text-[14px] font-semibold text-danger">Sin personal</p>
-                    <button
+                    {!readOnly && <button
                       type="button"
                       onClick={() => setGroup(g.id, true)}
                       className="press flex min-h-11 items-center gap-1.5 rounded-control bg-accent/15 px-3 text-[14px] font-semibold text-accent"
                     >
                       <Icon name="users" className="h-4 w-4" strokeWidth={2.2} />
                       Lo hace el grupo
-                    </button>
+                    </button>}
                   </div>
                 ) : g.byGroup ? (
                   <div className="flex items-center gap-2 px-3.5 py-1">
@@ -577,14 +580,14 @@ export function DayView({
                     <p className="min-w-0 flex-1 text-[14px]">
                       <b>Grupo</b> <span className="text-muted">· lo hacen los compañeros</span>
                     </p>
-                    <button
+                    {!readOnly && <button
                       type="button"
                       onClick={() => setGroup(g.id, false)}
                       aria-label={`Quitar «Grupo» de ${g.name}`}
                       className="min-h-11 px-2 text-[13px] font-medium text-muted"
                     >
                       Quitar
-                    </button>
+                    </button>}
                   </div>
                 ) : (
                   g.members.map((m) => row(m, g.id))
