@@ -629,3 +629,89 @@ export function shouldOpenNews(ids: string[], dismissed: string[]): boolean {
   const closed = new Set(dismissed);
   return ids.some((id) => !closed.has(id));
 }
+
+/** Colores de la carga diaria: una, dos y tres o más personas. */
+export const VACATION_LOAD_COLORS = ["#fde047", "#fb923c", "#ef4444"] as const;
+
+export function loadLevel(n: number): 0 | 1 | 2 | 3 {
+  return n <= 0 ? 0 : n === 1 ? 1 : n === 2 ? 2 : 3;
+}
+
+/** Incluye todos los estados, como vacationGrid, y cuenta también la fiesta del periodo. */
+export function vacationDayLoad({ days, employees, periods }: {
+  days: DateStr[];
+  employees: VacGridEmployee[];
+  periods: VacGridPeriod[];
+}) {
+  const active = new Set(employees.map((e) => e.id));
+  const byDay = new Map(days.map((date) => [date, new Map<string, {
+    employeeId: string;
+    kind: VacationDayKind;
+    status: string;
+    periodId: string | null;
+  }>()]));
+  for (const p of periods) {
+    if (!active.has(p.employeeId)) continue;
+    for (const day of vacationSpan(p).days) {
+      byDay.get(day.date)?.set(p.employeeId, {
+        employeeId: p.employeeId,
+        kind: day.kind,
+        status: p.status,
+        periodId: p.id ?? null,
+      });
+    }
+  }
+  return days.map((date) => ({ date, people: [...(byDay.get(date)?.values() ?? [])] }));
+}
+
+export type VacationRequestState = "Sin pedir" | "Pendiente" | "A revisar" | "Falta firmar" | "Firmada";
+
+/** Datos comunes para clasificar la firma y las peticiones sin cambiar la pestaña Firmas. */
+export function vacationSignatureReview(
+  stored: { start: DateStr; end: DateStr; status: string }[],
+  lastSigned: VacationRange[] | null,
+) {
+  const pending = stored.some((p) => p.status === "SENT" || p.status === "CANCEL");
+  const review = stored.some((p) => p.status === "REVIEW");
+  return { needs: needsSignature(stored, lastSigned), pending, review, reviewing: pending || review };
+}
+
+/** Estado para la lista de peticiones, calculado a partir de los periodos actuales. */
+export function vacationRequestRows({ employees, departments, periods, submissions, workDays }: {
+  employees: VacGridEmployee[];
+  departments: VacGridDepartment[];
+  periods: VacGridPeriod[];
+  submissions: { employeeId: string; periods: VacationRange[] }[];
+  workDays: Record<string, number>;
+}) {
+  return employees.map((employee) => {
+    const stored = periods.filter((p) => p.employeeId === employee.id);
+    const live = stored.filter((p) => p.status !== "CANCEL");
+    const last = submissions.find((s) => s.employeeId === employee.id);
+    const department = departments.find((d) => d.id === employee.departmentId);
+    const signature = vacationSignatureReview(stored, last?.periods ?? null);
+    let state: VacationRequestState;
+    if (!live.length && !signature.pending) state = "Sin pedir";
+    else if (signature.pending) state = "Pendiente";
+    else if (signature.review) state = "A revisar";
+    else if (signature.needs) state = "Falta firmar";
+    else state = "Firmada";
+    return {
+      employeeId: employee.id,
+      name: employee.name,
+      departmentId: employee.departmentId,
+      departmentName: department?.name ?? "Sin departamento",
+      color: department?.color ?? "#64748b",
+      counted: countedDays(live),
+      workDays: workDays[employee.id] ?? 0,
+      state,
+    };
+  });
+}
+
+/** Primer mes del calendario de dos meses (0–10). */
+export function calendarStartMonth(year: number, today: DateStr, desde?: string): number {
+  const fallback = Number(today.slice(0, 4)) === year ? Math.min(Number(today.slice(5, 7)) - 1, 10) : 0;
+  if (!desde || !new RegExp(`^${year}-(0[1-9]|1[0-2])$`).test(desde)) return fallback;
+  return Math.min(Number(desde.slice(5, 7)) - 1, 10);
+}

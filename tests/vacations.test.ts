@@ -295,3 +295,77 @@ describe("mensaje al borrar un periodo", () => {
     expect(deletionMessage(range, "x".repeat(2000))).toHaveLength(MAX_MESSAGE_TEXT);
   });
 });
+
+import { loadLevel, vacationDayLoad } from "@/lib/vacations";
+
+describe("carga diaria de vacaciones", () => {
+  it("incluye fiestas y todos los estados, solo para empleados activos", () => {
+    const employees = ["a", "b", "c"].map((id) => ({ id, name: id, departmentId: null }));
+    const periods = ["a", "b", "c", "inactivo"].map((employeeId) => ({
+      id: employeeId, employeeId, start: "2027-07-07", end: "2027-07-09", status: "CANCEL",
+    }));
+    const [day] = vacationDayLoad({ days: ["2027-07-10"], employees, periods });
+    expect(day!.people).toHaveLength(3);
+    expect(day!.people.every((person) => person.kind === "fiesta" && person.status === "CANCEL")).toBe(true);
+    expect([0, 1, 2, 3, 5].map(loadLevel)).toEqual([0, 1, 2, 3, 3]);
+  });
+});
+
+import { vacationRequestRows } from "@/lib/vacations";
+
+describe("filas de peticiones", () => {
+  it("clasifica estados y excluye las cancelaciones del cómputo", () => {
+    const ids = ["sin", "pendiente", "revision", "firma", "firmada"];
+    const employees = ids.map((id) => ({ id, name: id, departmentId: null }));
+    const range = { start: "2027-07-07", end: "2027-07-09" };
+    const periods = [
+      { ...range, employeeId: "pendiente", status: "CANCEL" },
+      { ...range, employeeId: "revision", status: "REVIEW" },
+      { ...range, employeeId: "firma", status: "OK" },
+      { ...range, employeeId: "firmada", status: "APPLIED" },
+    ];
+    const rows = vacationRequestRows({ employees, departments: [], periods, submissions: [{ employeeId: "firmada", periods: [range] }], workDays: {} });
+    expect(rows.map((row) => row.state)).toEqual(["Sin pedir", "Pendiente", "A revisar", "Falta firmar", "Firmada"]);
+    expect(rows.map((row) => row.counted)).toEqual([0, 0, 3, 3, 3]);
+  });
+});
+
+import { calendarStartMonth } from "@/lib/vacations";
+
+describe("periodo inicial del calendario", () => {
+  it("valida el año y el mes y limita diciembre a noviembre–diciembre", () => {
+    expect(calendarStartMonth(2027, "2027-07-15", "2027-03")).toBe(2);
+    expect(calendarStartMonth(2027, "2027-07-15", "2027-12")).toBe(10);
+    expect(calendarStartMonth(2027, "2027-07-15", "2028-03")).toBe(6);
+    expect(calendarStartMonth(2027, "2027-12-15", "2027-13")).toBe(10);
+    expect(calendarStartMonth(2027, "2026-07-15")).toBe(0);
+  });
+});
+
+import { vacationSignatureReview } from "@/lib/vacations";
+
+describe("clasificación compartida de revisión y firma", () => {
+  const range = { start: "2027-07-07", end: "2027-07-09" };
+  it("conserva la revisión con una firma anterior y da prioridad a SENT y CANCEL", () => {
+    const stored = [
+      { ...range, employeeId: "a", status: "REVIEW" },
+      { ...range, employeeId: "a", status: "SENT" },
+      { ...range, employeeId: "a", status: "CANCEL" },
+    ];
+    expect(vacationSignatureReview(stored, [range])).toEqual({ needs: false, pending: true, review: true, reviewing: true });
+    const [row] = vacationRequestRows({
+      employees: [{ id: "a", name: "Ana", departmentId: "d" }],
+      departments: [{ id: "d", name: "Droguería", color: "#123456", secondary: false }],
+      periods: stored,
+      submissions: [{ employeeId: "a", periods: [range] }],
+      workDays: { a: 24 },
+    });
+    expect(row).toMatchObject({ state: "Pendiente", counted: 6, workDays: 24, departmentName: "Droguería", color: "#123456" });
+  });
+  it("pide otra firma cuando cambian los periodos aprobados y reconoce la firma actual", () => {
+    const stored = [{ ...range, status: "OK" }];
+    expect(vacationSignatureReview(stored, null)).toEqual({ needs: true, pending: false, review: false, reviewing: false });
+    expect(vacationSignatureReview(stored, [range])).toEqual({ needs: false, pending: false, review: false, reviewing: false });
+    expect(vacationSignatureReview([], [range])).toEqual({ needs: false, pending: false, review: false, reviewing: false });
+  });
+});

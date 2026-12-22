@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/components/ui/cn";
-import { MONTH_SHORT, madridToday, weekdayIndex, weekStart } from "@/lib/dates";
-import type { vacationGrid, vacationYearSummary } from "@/lib/vacations";
+import { MONTH_SHORT, WEEKDAY_LETTERS, formatDayLong, madridToday, weekdayIndex, weekStart } from "@/lib/dates";
+import { VACATION_LOAD_COLORS, VACATION_STATUS_LABEL, loadLevel, monthDays, type vacationGrid, type vacationYearSummary } from "@/lib/vacations";
+import { BottomSheet } from "@/components/ui/BottomSheet";
+import { STATUS_STYLE } from "./statusStyle";
 import { appScroller } from "@/lib/viewport-fix";
 
 type Grid = ReturnType<typeof vacationGrid>;
@@ -197,5 +199,131 @@ export function YearTable({ summary, year }: { summary: Summary; year: number })
         ))}
       </div>
     </div>
+  );
+}
+
+export interface CalendarDay {
+  date: string;
+  people: { employeeId: string; name: string; color: string; kind: "work" | "fiesta"; status: string; periodId: string | null }[];
+  over: { id: string; name: string; count: number; max: number }[];
+}
+
+export function YearCalendar({ year, month, days, blockedWeeks, onPerson }: {
+  year: number;
+  month: number;
+  days: CalendarDay[];
+  blockedWeeks: string[];
+  onPerson: (id: string, name: string) => void;
+}) {
+  const [selected, setSelected] = useState<CalendarDay | null>(null);
+  const today = madridToday();
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  return (
+    <>
+      {[month, month + 1].map((monthIndex) => {
+        const dates = monthDays(year, monthIndex);
+        const offset = weekdayIndex(dates[0]!);
+        const busy = dates.filter((date) => (byDate.get(date)?.people.length ?? 0) > 0).length;
+        const name = new Intl.DateTimeFormat("es", { month: "long", timeZone: "UTC" })
+          .format(new Date(Date.UTC(year, monthIndex, 1)));
+        return (
+          <section key={monthIndex} className="mb-2 rounded-card bg-surface px-2 pb-1.5 pt-2" aria-label={name}>
+            <div className="flex items-baseline justify-between px-1 pb-1">
+              <h3 className="text-[17px] font-bold capitalize">{name}</h3>
+              <span className="text-[12px] text-muted">{busy} días con alguien fuera</span>
+            </div>
+            <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-muted" aria-hidden="true">
+              {WEEKDAY_LETTERS.map((letter, i) => <span key={i} className="pb-0.5">{letter}</span>)}
+            </div>
+            <div className="grid grid-cols-7">
+              {Array.from({ length: offset }, (_, i) => <span key={`empty-${i}`} aria-hidden="true" />)}
+              {dates.map((date, index) => {
+                const day = byDate.get(date)!;
+                const count = day.people.length;
+                const weekday = weekdayIndex(date);
+                const previous = weekday > 0 && index > 0 && (byDate.get(dates[index - 1]!)?.people.length ?? 0) > 0;
+                const next = weekday < 6 && index < dates.length - 1 && (byDate.get(dates[index + 1]!)?.people.length ?? 0) > 0;
+                const level = loadLevel(count);
+                return (
+                  <button
+                    key={date}
+                    type="button"
+                    onClick={() => { if (count) setSelected(day); }}
+                    aria-label={`${formatDayLong(date)}: ${count} ${count === 1 ? "persona fuera" : "personas fuera"}${blockedWeeks.includes(weekStart(date)) ? ", semana bloqueada" : ""}`}
+                    className={cn(
+                      "relative flex h-10 flex-col items-center pt-[3px] text-[15px]",
+                      weekday >= 5 && "text-muted",
+                      blockedWeeks.includes(weekStart(date)) && "vac-blocked rounded-md",
+                    )}
+                  >
+                    <span className={cn("h-[22px] min-w-6 leading-[22px]", date === today && "rounded-full bg-accent font-bold text-accent-fg")}>
+                      {Number(date.slice(8))}
+                    </span>
+                    {count > 1 && <span className="absolute right-[3px] top-0.5 text-[9px] font-bold text-[#7c2d12]">{count}</span>}
+                    {level > 0 && (
+                      <span
+                        className={cn(
+                          "absolute bottom-[5px] h-2",
+                          previous ? "left-0" : "left-[3px] rounded-l-full",
+                          next ? "right-0" : "right-[3px] rounded-r-full",
+                        )}
+                        style={{ backgroundColor: VACATION_LOAD_COLORS[level - 1] }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 px-1 pt-0.5 text-[12px] text-muted">
+        {VACATION_LOAD_COLORS.map((color, i) => (
+          <span key={color}>
+            <i className="mr-1 inline-block h-2 w-[18px] rounded-full align-middle" style={{ backgroundColor: color }} />
+            {i === 0 ? "1 persona" : i === 1 ? "2" : "3 o más"}
+          </span>
+        ))}
+        <span><i className="vac-blocked mr-1 inline-block h-3 w-[18px] rounded-sm align-middle" />Bloqueada</span>
+      </div>
+      <BottomSheet
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        title={selected ? `${formatDayLong(selected.date)} · ${selected.people.length} fuera` : "Día"}
+        className="!inset-auto !bottom-0 !h-[min(65dvh,600px)] rounded-t-card !pt-0"
+      >
+        {selected?.over.map((group) => (
+          <p key={group.id} className="mb-2 rounded-control bg-red-100 px-3 py-2 text-[14px] font-semibold text-red-700">
+            {group.name} pasa del máximo ({group.count} de máx. {group.max})
+          </p>
+        ))}
+        <ul>
+          {selected?.people.map((person) => (
+            <li key={person.employeeId} className="border-b border-line">
+              <button
+                type="button"
+                onClick={() => { setSelected(null); onPerson(person.employeeId, person.name); }}
+                className="flex min-h-12 w-full items-center gap-2.5 text-left"
+              >
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: person.color }} />
+                <span className="min-w-0 flex-1 truncate text-[16px] font-semibold">{person.name}</span>
+                {person.kind === "fiesta" && <span className="text-[13px] text-muted">su fiesta</span>}
+                <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-[12px] font-semibold", STATUS_STYLE[person.status])}>
+                  {VACATION_STATUS_LABEL[person.status] ?? person.status}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {selected && (
+          <Link
+            href={`/semana/vacaciones?semana=${weekStart(selected.date)}`}
+            className="mt-4 flex min-h-11 items-center justify-center rounded-control bg-accent text-[15px] font-semibold text-accent-fg"
+          >
+            Ver esta semana
+          </Link>
+        )}
+      </BottomSheet>
+    </>
   );
 }

@@ -11,6 +11,7 @@ import {
   MAX_MESSAGE_TEXT,
   deletionMessage,
   submissionSummary,
+  vacationSignatureReview,
   buildVacationNews,
   MAX_SIGNATURE_LENGTH,
   VACATION_YEAR,
@@ -493,8 +494,7 @@ export async function getSignedSheets(input: { year: number; employeeId?: string
     const subs = submissions.filter((x) => x.employeeId === e.id);
     const last = subs[0] ?? null;
     const lastRanges = last ? parseSignedRanges(last.periods) : null;
-    const needs = needsSignature(stored, lastRanges);
-    const reviewing = stored.some((x) => x.status === "SENT" || x.status === "REVIEW" || x.status === "CANCEL");
+    const { needs, reviewing } = vacationSignatureReview(stored, lastRanges);
     const state: SignedSheetRow["state"] = needs
       ? "Falta firmar"
       : reviewing
