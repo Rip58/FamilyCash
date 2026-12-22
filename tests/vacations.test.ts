@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTrivialPin, maxAtOnce, parseDepartmentMax, pickPin, vacationInvite, weekLabel } from "@/lib/vacations";
+import { deletionMessage, MAX_MESSAGE_TEXT, isTrivialPin, maxAtOnce, parseDepartmentMax, pickPin, vacationInvite, weekLabel } from "@/lib/vacations";
 
 describe("PIN de vacaciones", () => {
   it("descarta los fáciles", () => {
@@ -281,5 +281,17 @@ describe("vistas de mes y año", () => {
     expect(new Set(s.departments.map((d) => d.short)).size).toBe(s.departments.length);
     expect(s.rows[0]!.monthIndex).toBe(0);
     expect(s.rows.at(-1)!.monthIndex).toBe(11);
+  });
+});
+
+
+describe("mensaje al borrar un periodo", () => {
+  const range = { start: "2027-07-05", end: "2027-07-16" };
+  it("incluye el motivo recortado o termina sin motivo", () => {
+    expect(deletionMessage(range, "  era de prueba  ")).toBe("He quitado tus vacaciones del 5 jul – 18 jul: era de prueba.");
+    expect(deletionMessage(range, "  ")).toBe("He quitado tus vacaciones del 5 jul – 18 jul.");
+  });
+  it("limita la longitud del mensaje", () => {
+    expect(deletionMessage(range, "x".repeat(2000))).toHaveLength(MAX_MESSAGE_TEXT);
   });
 });

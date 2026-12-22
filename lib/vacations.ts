@@ -507,6 +507,11 @@ export function planningDaysFor(r: VacationRange): { date: DateStr; code: "VACAT
 
 export const MAX_MESSAGE_TEXT = 1000;
 
+export function deletionMessage(range: VacationRange, reason?: string): string {
+  const trimmed = reason?.trim();
+  return `He quitado tus vacaciones del ${rangeLabel(range)}${trimmed ? `: ${trimmed}` : ""}.`.slice(0, MAX_MESSAGE_TEXT);
+}
+
 // ---- Envíos (sin firma) y firma final de lo aprobado ------------------------------------------------------------
 
 /** Periodo guardado (con su estado). CANCEL = estaba en el planning y el empleado pide quitarlo (lo decides tú). */

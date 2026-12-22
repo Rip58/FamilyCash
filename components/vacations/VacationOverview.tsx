@@ -10,6 +10,7 @@ import {
   deleteVacationWeek,
   getVacationPerson,
   resolveVacationCancel,
+  deleteVacationPeriod,
   saveVacationWeek,
   sendVacationMessage,
   setVacationStatus,
@@ -559,6 +560,8 @@ function PersonSheet({
   const [reload, setReload] = useState(0);
   const [text, setText] = useState("");
   const [askChange, setAskChange] = useState(true);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
   const [pending, start] = useTransition();
   const id = person?.id ?? null;
   const { news } = useVacationNews();
@@ -704,6 +707,46 @@ function PersonSheet({
                           A revisar
                         </button>
                       </div>
+                    )}
+                    {deleting === p.id ? (
+                      <div className="flex flex-col gap-2">
+                        <label className="text-[14px] font-semibold">
+                          Motivo (se lo mandas en el chat)
+                          <input
+                            value={reason}
+                            onChange={(e) => setReason(e.target.value)}
+                            maxLength={200}
+                            className="mt-1 min-h-11 w-full rounded-control bg-surface px-3 text-[16px] font-normal"
+                          />
+                        </label>
+                        <button type="button" onClick={() => setReason("Era de prueba")} className="min-h-11 self-start rounded-control bg-surface px-3 text-[14px]">
+                          Era de prueba
+                        </button>
+                        {(p.status === "APPLIED" || p.status === "CANCEL") && (
+                          <p className="text-[14px] text-danger">También se quita de Semana: esos días vuelven a lo habitual</p>
+                        )}
+                        <div className="grid grid-cols-2 gap-2">
+                          <button type="button" disabled={pending} onClick={() => setDeleting(null)} className="min-h-11 rounded-control bg-surface font-semibold">
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pending}
+                            onClick={() => start(async () => {
+                              const r = await deleteVacationPeriod({ periodId: p.id, reason });
+                              if (r.ok) { setDeleting(null); setReason(""); done("Periodo borrado"); }
+                              else notify(r.error, "error");
+                            })}
+                            className="min-h-11 rounded-control bg-danger font-semibold text-white"
+                          >
+                            Sí, borrar
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button type="button" disabled={pending} onClick={() => { setDeleting(p.id); setReason(""); }} className="min-h-11 self-end px-2 text-[14px] font-semibold text-danger">
+                        Borrar
+                      </button>
                     )}
                   </li>
                 );

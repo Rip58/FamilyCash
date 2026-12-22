@@ -9,6 +9,7 @@ import { authorizeVacation } from "@/lib/vacation-server";
 import { getVacationCampaign, getVacationExtraDaysMap, getVacationExtraHistory, getVacationWeeks } from "@/lib/vacation-queries";
 import {
   MAX_MESSAGE_TEXT,
+  deletionMessage,
   submissionSummary,
   buildVacationNews,
   MAX_SIGNATURE_LENGTH,
@@ -396,16 +397,9 @@ export async function resolveVacationCancel(input: { periodId: string; accept: b
   if (!p.data.accept) {
     await db.vacationPeriod.update({ where: { id: period.id }, data: { status: "APPLIED" } });
   } else {
-    const [employees, statusTypes] = await Promise.all([getEmployees(), getStatusTypes()]);
-    const employee = employees.find((e) => e.id === period.employeeId);
-    const days = planningDaysFor({ start: fromDbDate(period.start), end: fromDbDate(period.end) }).map((d) => d.date);
-    const entries = await getEntriesBetween(days[0]!, days.at(-1)!);
+    const context = await planningRevertContext(period);
     await db.$transaction(async (tx) => {
-      if (employee) {
-        // Lo habitual de cada día (trabaja o su fiesta fija), como si no se hubiera tocado.
-        const back = days.map((date) => ({ date, statusTypeId: getEffectiveDay(employee, date, null, statusTypes).status.id, reason: null }));
-        await writePlanningDays(tx, employee, back, entries, statusTypes);
-      }
+      await revertVacationPlanning(tx, context);
       await tx.vacationPeriod.delete({ where: { id: period.id } });
     });
   }
@@ -413,6 +407,46 @@ export async function resolveVacationCancel(input: { periodId: string; accept: b
   revalidatePath("/hoy", "layout");
   revalidatePath("/informe", "layout");
   revalidatePath("/vacaciones");
+  return { ok: true };
+}
+
+async function planningRevertContext(period: { employeeId: string; start: Date; end: Date }) {
+  const [employees, statusTypes] = await Promise.all([getEmployees(), getStatusTypes()]);
+  const employee = employees.find((e) => e.id === period.employeeId);
+  const days = planningDaysFor({ start: fromDbDate(period.start), end: fromDbDate(period.end) }).map((d) => d.date);
+  const entries = await getEntriesBetween(days[0]!, days.at(-1)!);
+  return { employee, statusTypes, days, entries };
+}
+
+async function revertVacationPlanning(
+  tx: Parameters<typeof writePlanningDays>[0],
+  { employee, statusTypes, days, entries }: Awaited<ReturnType<typeof planningRevertContext>>,
+) {
+  if (!employee) return;
+  const back = days.map((date) => ({ date, statusTypeId: getEffectiveDay(employee, date, null, statusTypes).status.id, reason: null }));
+  await writePlanningDays(tx, employee, back, entries, statusTypes);
+}
+
+export async function deleteVacationPeriod(input: { periodId: string; reason?: string }): Promise<ActionResult> {
+  await requireOwner();
+  const p = z.object({ periodId: z.string().min(1).max(64), reason: z.string().trim().max(200).optional() }).safeParse(input);
+  if (!p.success) return fail("Datos no válidos.");
+  const period = await db.vacationPeriod.findUnique({ where: { id: p.data.periodId } });
+  if (!period) return fail("Ese periodo ya no existe.");
+  const context = period.status === "APPLIED" || period.status === "CANCEL" ? await planningRevertContext(period) : null;
+  await db.$transaction(async (tx) => {
+    if (context) await revertVacationPlanning(tx, context);
+    await tx.vacationPeriod.delete({ where: { id: period.id } });
+    await tx.vacationMessage.create({ data: {
+      employeeId: period.employeeId, year: period.year, fromOwner: true, kind: "TEXT",
+      text: deletionMessage({ start: fromDbDate(period.start), end: fromDbDate(period.end) }, p.data.reason),
+    } });
+  });
+  revalidatePath("/semana", "layout");
+  revalidatePath("/hoy", "layout");
+  revalidatePath("/informe", "layout");
+  revalidatePath("/vacaciones");
+  revalidatePath("/ajustes", "layout");
   return { ok: true };
 }
 
