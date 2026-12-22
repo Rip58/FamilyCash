@@ -15,8 +15,9 @@ import {
 } from "@/lib/payroll";
 import type { PayrollMonth } from "@/lib/payroll-queries";
 import { LiveMonth } from "./LiveMonth";
+import { QuickLook } from "./QuickLook";
 
-type View = "registro" | "calculadora";
+type View = "registro" | "calculadora" | "orientacion";
 
 const SUMMARY_FIELDS = [
   { key: "daysWorked", short: "T" },
@@ -553,6 +554,7 @@ export function PayrollView({
         options={[
           { value: "registro", label: "Registro" },
           { value: "calculadora", label: "Calculadora" },
+          { value: "orientacion", label: "Orientación" },
         ]}
       />
       {view === "registro" ? (
@@ -566,8 +568,10 @@ export function PayrollView({
             setView("calculadora");
           }}
         />
-      ) : (
+      ) : view === "calculadora" ? (
         <Calculator months={months} config={config} periods={periods} month={calcMonth} setMonth={setCalcMonth} />
+      ) : (
+        <QuickLook months={months} current={current} config={config} periods={periods} employeeName={employeeName} />
       )}
     </div>
   );

@@ -47,6 +47,7 @@ App PWA de plantilla del turno de noche. El plan completo y el modelo de datos e
 - Semana → ⋯ → "Repetir esta semana hasta fin de mes": `remainingMonthWeeks` (semana del mes de su jueves) + `planRepeatWeek` (copia trabaja/fiesta + departamento; no repite ausencias puntuales; respeta las ausencias ya puestas en destino).
 
 ## Notas técnicas (Nómina personal)
+- Orientación: usa los datos automáticos `auto` del cuadrante, sin overrides; promedia las tarifas extra de día y noche de la configuración efectiva del mes. Festivos solo nacionales de 2026; pendiente confirmar parroquia y añadir años futuros a mano.
 - Pestaña `/nomina` (Registro + Calculadora) y `/ajustes/nomina` (importes y "quién eres"). Lógica pura en `lib/payroll.ts` (céntimos, % ), consultas en `lib/payroll-queries.ts`, acciones en `app/actions/payroll.ts`.
 - `Payslip` por mes "YYYY-MM": los campos null se calculan del cuadrante del empleado elegido en `PayrollSettings.employeeId` (vía `getEffectiveDay`).
 - Andorra: hora extra por ley = (base + resp.)/173,33 h × (1 + recargo, mín. 40 % art. 58.2 LRL) + nocturnidad/h de noche; mes parcial prorrateado por días/30 (`contractDays`); CASS 6,5 %; IRPF anual en `andorraIrpfAnnualCents` (Llei 5/2014).
