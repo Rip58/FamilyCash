@@ -345,6 +345,15 @@ model GuestChange {          // lo que hace el compañero desde su enlace (se ve
   @@index([date])
 }
 
+model AgentChange {         // cambios que hace el asistente (Claude) con su token: qué se tocó y cómo estaba antes (para deshacer)
+  id        String   @id @default(cuid())
+  tool      String                          // set_day_status | move_day_off
+  summary   String                          // "Fabián: fiesta del lun 16 nov pasada al mar 17 nov"
+  before    Json?                           // [{ employeeId, date, status }] como estaba antes
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+}
+
 // ---- Vacaciones (campaña anual: cada empleado pide las suyas con su PIN) ----
 model VacationCampaign {
   year          Int      @id                // 2027

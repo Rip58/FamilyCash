@@ -9,6 +9,10 @@ export async function proxy(req: NextRequest) {
   if (pathname === "/api/refresh") return NextResponse.next();
   // Copia diaria (cron de Vercel): se protege en la propia ruta con CRON_SECRET.
   if (pathname === "/api/cron/backup") return NextResponse.next();
+  // Asistente (Claude): /api/mcp y /api/agent no usan la sesión; cada ruta exige AGENT_TOKEN (y sin él responde 404).
+  if (pathname === "/api/agent" || pathname === "/api/mcp" || pathname.startsWith("/api/mcp/")) return NextResponse.next();
+  // Los conectores buscan /.well-known/* (descubrimiento de OAuth): un 404 claro en vez de redirigir a /login.
+  if (pathname.startsWith("/.well-known/")) return new NextResponse("No encontrado", { status: 404 });
   // Compañero: /turno (pide su PIN) y la subida de fotos no piden sesión. Cada una (y cada Server Action) comprueba
   // el acceso del compañero y que sea la noche en curso; todo lo demás sigue pidiendo sesión.
   if (pathname === "/turno" || pathname === "/api/upload/photo") return NextResponse.next();
